@@ -9,13 +9,15 @@ DB_PORT = int(os.getenv("DB_PORT", "3306"))
 DB_NAME = os.getenv("DB_NAME")
 DB_USER = os.getenv("DB_USER")
 DB_PASS = os.getenv("DB_PASS")
+DB_VERBOSE = os.getenv("DB_VERBOSE", "0").strip().lower() in ("1", "true", "yes", "y", "on")
 
 
 def get_connection() -> pymysql.connections.Connection:
     if not DB_NAME or not DB_USER or not DB_PASS:
         raise RuntimeError("DB 설정이 없습니다(.env): DB_NAME / DB_USER / DB_PASS")
 
-    print(f"🗄️ [DB] 연결 시도: host={DB_HOST} port={DB_PORT} db={DB_NAME} user={DB_USER}")
+    if DB_VERBOSE:
+        print(f"🗄️ [DB] 연결 시도: host={DB_HOST} port={DB_PORT} db={DB_NAME} user={DB_USER}")
     conn = pymysql.connect(
         host=DB_HOST,
         port=DB_PORT,
@@ -36,7 +38,8 @@ def ping_db() -> bool:
             with conn.cursor() as cur:
                 cur.execute("SELECT 1")
                 cur.fetchone()
-            print("✅ [DB] ping 성공 (SELECT 1)")
+            if DB_VERBOSE:
+                print("✅ [DB] ping 성공 (SELECT 1)")
             return True
         finally:
             conn.close()

@@ -1,0 +1,95 @@
+<?xml version="1.0" encoding="UTF-8" ?>
+<!DOCTYPE mapper
+  PUBLIC "-//mybatis.org//DTD Mapper 3.0//EN"
+  "https://mybatis.org/dtd/mybatis-3-mapper.dtd">
+
+<mapper namespace="com.kket.stock.DAO.StockDAO">
+
+    <!-- 일별 수급 목록: TB_TRADE_DAILY 존재 여부만 확인(집계·JOIN 최소화) -->
+    <select id="selectDailyStocks" resultType="com.kket.stock.DTO.StockDTO">
+        SELECT
+            s.stock_code,
+            s.stock_name,
+            s.market,
+            s.corp_code
+        FROM TB_STOCK s
+        WHERE EXISTS (
+            SELECT 1 FROM TB_TRADE_DAILY td WHERE td.stock_code = s.stock_code
+        )
+        <if test="searchValue != null and searchValue != ''">
+            AND (
+                s.stock_code LIKE CONCAT('%', #{searchValue}, '%')
+                OR s.stock_name LIKE CONCAT('%', #{searchValue}, '%')
+                OR s.corp_code LIKE CONCAT('%', #{searchValue}, '%')
+            )
+        </if>
+        ORDER BY s.stock_code ASC
+        LIMIT #{start}, #{size}
+    </select>
+
+    <select id="countDailyStocks" resultType="int">
+        SELECT COUNT(1)
+        FROM TB_STOCK s
+        WHERE EXISTS (
+            SELECT 1 FROM TB_TRADE_DAILY td WHERE td.stock_code = s.stock_code
+        )
+        <if test="searchValue != null and searchValue != ''">
+            AND (
+                s.stock_code LIKE CONCAT('%', #{searchValue}, '%')
+                OR s.stock_name LIKE CONCAT('%', #{searchValue}, '%')
+                OR s.corp_code LIKE CONCAT('%', #{searchValue}, '%')
+            )
+        </if>
+    </select>
+
+    <select id="selectDailyStockInfo" resultType="com.kket.stock.DTO.StockDTO">
+        SELECT
+            stock_code,
+            stock_name,
+            market,
+            corp_code
+        FROM TB_STOCK
+        WHERE stock_code = #{stockCode}
+    </select>
+
+    <select id="selectLatestTradeDate" resultType="java.time.LocalDate">
+        SELECT MAX(trade_date)
+        FROM TB_TRADE_DAILY
+        WHERE stock_code = #{stockCode}
+    </select>
+
+    <select id="selectDailyDetails" resultType="com.kket.stock.DTO.StockDailyDetailDTO">
+        SELECT
+            td.trade_date,
+            td.investor_type,
+            SUM(td.net_buy_qty) AS net_buy_qty,
+            MAX(tp.high_price) AS high_price,
+            MAX(tp.low_price) AS low_price,
+            MAX(tp.close_price) AS close_price
+        FROM TB_TRADE_DAILY td
+        LEFT JOIN TB_TRADE_PRICE tp
+            ON tp.stock_code = td.stock_code
+           AND tp.trade_date = td.trade_date
+        WHERE td.stock_code = #{stockCode}
+          AND td.trade_date BETWEEN #{startDate} AND #{endDate}
+        GROUP BY td.trade_date, td.investor_type
+        ORDER BY td.trade_date DESC, td.investor_type ASC
+    </select>
+
+    <select id="selectGlobalLatestTradeDate" resultType="java.time.LocalDate">
+        SELECT MAX(trade_date)
+        FROM TB_TRADE_DAILY
+    </select>
+
+    <select id="selectMarketInvestorFlow" resultType="com.kket.stock.DTO.MarketInvestorFlowRowDTO">
+        SELECT
+            investor_type AS investorType,
+            COALESCE(SUM(CASE WHEN net_buy_qty &gt; 0 THEN net_buy_qty ELSE 0 END), 0) AS buyQty,
+            COALESCE(SUM(CASE WHEN net_buy_qty &lt; 0 THEN -net_buy_qty ELSE 0 END), 0) AS sellQty
+        FROM TB_TRADE_DAILY
+        WHERE trade_date = #{tradeDate}
+        GROUP BY investor_type
+        ORDER BY investor_type ASC
+    </select>
+
+</mapper>

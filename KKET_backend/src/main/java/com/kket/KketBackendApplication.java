@@ -1,4 +1,4 @@
-package com.example.kket;
+package com.kket;
 
 import org.springframework.boot.SpringApplication;
 import org.springframework.boot.autoconfigure.SpringBootApplication;

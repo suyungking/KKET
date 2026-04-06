@@ -2,12 +2,13 @@ import os
 import json
 import requests
 import time
-from datetime import datetime, timedelta
+from datetime import datetime, timedelta, time as dt_time
 from dotenv import load_dotenv
 from fastapi import FastAPI, HTTPException, BackgroundTasks
 from fastapi.middleware.cors import CORSMiddleware
 from app.db import ping_db, get_connection
 from typing import List, Dict, Optional
+import builtins as _builtins
 
 load_dotenv()
 
@@ -27,7 +28,7 @@ APPKEY = os.getenv("KIS_APPKEY")
 APPSECRET = os.getenv("KIS_APPSECRET")
 
 if not APPKEY or not APPSECRET:
-    print("⚠️ 경고: KIS_APPKEY / KIS_APPSECRET 를 .env에 설정하세요.")
+    pass
 
 # 토큰 캐싱 (전역 변수)
 _cached_token: str = None
@@ -84,59 +85,77 @@ def _normalize_investor_type(inv_type_raw: str) -> str:
         if any(ord(c) >= 0xAC00 and ord(c) <= 0xD7A3 for c in inv_type_str):
             return inv_type_str
         else:
-            print(f"⚠️ [투자자 유형] 알 수 없는 값: '{inv_type_raw}' -> UNKNOWN으로 처리")
             return "UNKNOWN"
 
 
-def extract_trade_entries(rows: list[dict]) -> list[tuple[str, int]]:
+def _extract_daily_prices(r0: dict) -> tuple[Optional[int], Optional[int], Optional[int]]:
+    """row에서 최고가/최저가/종가 추출. KIS API 필드명 후보 사용."""
+    high = _to_int_like(_pick_first(r0, ["stck_hgpr", "stck_prpr_high", "high_price", "hgpr"]))
+    low = _to_int_like(_pick_first(r0, ["stck_lwpr", "stck_prpr_low", "low_price", "lwpr"]))
+    close = _to_int_like(_pick_first(r0, ["stck_clpr", "stck_prpr", "close_price", "clpr"]))
+    return (high, low, close)
+
+
+INVESTOR_NAME_NORMALIZATION: dict[str, str] = {
+    # API/내부에서 사용하는 명칭 -> DB에 최종 저장할 통일 명칭
+    "증권": "금융투자",
+    "종금": "기타금융",
+    "투자신탁": "투신",
+    "기관": "기관계",
+    # DART/KIS 명칭 "기금"은 화면에서는 "연기금등"으로 표시
+    "기금": "연기금등",
+    # 혹시 다른 곳에서 "연기금" 명칭을 직접 쓸 경우도 동일하게 통일
+    "연기금": "연기금등",
+}
+
+
+def extract_trade_entries(rows: list[dict]) -> tuple[list[tuple[str, int]], Optional[int], Optional[int], Optional[int]]:
     """
-    KIS 응답의 rows(딕셔너리 리스트)에서
-    (investor_type, net_buy_qty)만 뽑아 반환.
-    
-    실제 KIS API 응답 구조:
-    - output2 배열의 각 row는 하나의 날짜 데이터
-    - 각 row에는 투자자 유형 필드가 없고, 각 투자자별 순매수 수량 필드가 있음
-    - 예: frgn_ntby_qty (외국인), prsn_ntby_qty (개인), orgn_ntby_qty (기관계), fund_ntby_qty (기금) 등
+    KIS 응답의 rows에서 (investor_type, net_buy_qty) 리스트와
+    해당일 최고가/최저가/종가를 추출해 반환.
+    반환: (entries, high_price, low_price, close_price)
     """
     entries: list[tuple[str, int]] = []
+    high_price, low_price, close_price = None, None, None
 
     if not rows:
-        return entries
+        return (entries, high_price, low_price, close_price)
 
     # 각 row는 하나의 날짜 데이터이고, 그 안에 여러 투자자 유형의 순매수 수량이 모두 들어있음
     # 첫 번째 row만 사용 (같은 날짜이므로)
     if len(rows) > 0 and isinstance(rows[0], dict):
         r0 = rows[0]
         
-        # KIS API 실제 필드명에 맞춘 매핑
+        # KIS API 실제 필드명에 맞춘 매핑 (순매수: ntby)
         candidate_maps = [
             ("외국인", ["frgn_ntby_qty"]),
             ("개인", ["prsn_ntby_qty"]),
-            ("기관", ["orgn_ntby_qty"]),  # 기관계 순매수 수량
-            ("기금", ["fund_ntby_qty"]),  # 기금 순매수 수량
-            ("증권", ["scrt_ntby_qty"]),  # 증권 순매수 수량
-            ("투자신탁", ["ivtr_ntby_qty"]),  # 투자신탁 순매수 수량
-            ("은행", ["bank_ntby_qty"]),  # 은행 순매수 수량
-            ("보험", ["insu_ntby_qty"]),  # 보험 순매수 수량
-            ("종금", ["mrbn_ntby_qty"]),  # 종금 순매수 수량
-            ("기타", ["etc_ntby_qty"]),  # 기타 순매수 수량
+            ("기관계", ["orgn_ntby_qty"]),
+            ("증권", ["scrt_ntby_qty"]),
+            ("투자신탁", ["ivtr_ntby_qty"]),
+            # 최신 명세 기준: 사모펀드 순매수 거래량
+            ("사모펀드", ["pe_fund_ntby_vol"]),
+            ("은행", ["bank_ntby_qty"]),
+            ("보험", ["insu_ntby_qty"]),
+            ("종금", ["mrbn_ntby_qty"]),
+            ("기금", ["fund_ntby_qty"]),
+            # 최신 명세 기준: 기타법인/기타단체 순매수 거래량
+            ("기타법인", ["etc_corp_ntby_vol"]),
         ]
         
         for inv_type, keys in candidate_maps:
             val = _pick_first(r0, keys)
             qty = _to_int_like(val)
-            if qty is not None and qty != 0:  # 0이 아닌 값만 저장
-                entries.append((inv_type, qty))
-                print(f"  ✅ [{inv_type}] 순매수 수량: {qty:,}주")
+            if qty is not None:  # 0이어도 컬럼은 채우기 위해 저장
+                normalized = INVESTOR_NAME_NORMALIZATION.get(inv_type, inv_type)
+                entries.append((normalized, qty))
+
+        high_price, low_price, close_price = _extract_daily_prices(r0)
 
         if entries:
-            print(f"📊 [추출 완료] 총 {len(entries)}개 투자자 유형 추출")
-            return entries
-        else:
-            print(f"⚠️ [추출 실패] 투자자별 순매수 수량을 찾지 못함")
-            print(f"   row의 키들: {list(r0.keys())[:20]}...")  # 처음 20개만 출력
+            return (entries, high_price, low_price, close_price)
 
-    return entries
+    return (entries, high_price, low_price, close_price)
 
 
 def db_check_exists_trade_daily(stock_code: str, trade_date_yyyymmdd: str) -> bool:
@@ -155,14 +174,59 @@ def db_check_exists_trade_daily(stock_code: str, trade_date_yyyymmdd: str) -> bo
         conn.close()
 
 
-def db_upsert_trade_daily(stock_code: str, trade_date_yyyymmdd: str, entries: list[tuple[str, int]]):
-    """TB_TRADE_DAILY(stock_code, trade_date, investor_type, net_buy_qty) upsert"""
+def db_get_existing_trade_dates(
+    stock_code: str,
+    start_date_yyyymmdd: str,
+    end_date_yyyymmdd: str,
+    conn=None,
+) -> set[str]:
+    """
+    종목/기간 구간에 이미 존재하는 trade_date(YYYYMMDD)를 한 번에 조회.
+    날짜별 exists 체크를 대체해 DB 연결/쿼리 횟수를 크게 줄인다.
+    """
+    if not start_date_yyyymmdd or not end_date_yyyymmdd:
+        return set()
+
+    start_date = _yyyymmdd_to_date_str(start_date_yyyymmdd)
+    end_date = _yyyymmdd_to_date_str(end_date_yyyymmdd)
+
+    own_conn = False
+    if conn is None:
+        conn = get_connection()
+        own_conn = True
+    try:
+        with conn.cursor() as cur:
+            cur.execute(
+                """
+                SELECT trade_date
+                FROM TB_TRADE_DAILY
+                WHERE stock_code=%s
+                  AND trade_date BETWEEN %s AND %s
+                GROUP BY trade_date
+                """,
+                (stock_code, start_date, end_date),
+            )
+            rows = cur.fetchall() or []
+            existing: set[str] = set()
+            for (d,) in rows:
+                if d:
+                    existing.add(d.strftime("%Y%m%d"))
+            return existing
+    finally:
+        if own_conn:
+            conn.close()
+
+
+def db_upsert_trade_daily(
+    stock_code: str,
+    trade_date_yyyymmdd: str,
+    entries: list[tuple[str, int]],
+):
+    """TB_TRADE_DAILY: 순매수만 (투자자 유형별). 시세는 TB_TRADE_PRICE에 별도 저장."""
     if not entries:
-        print("⚠️ [DB 저장] 저장할 entries가 없음 (스킵)")
         return
 
     trade_date = _yyyymmdd_to_date_str(trade_date_yyyymmdd)
-    print(f"🧾 [DB 저장] trade_date={trade_date} entries={len(entries)}개 upsert 시작")
 
     conn = get_connection()
     try:
@@ -171,8 +235,6 @@ def db_upsert_trade_daily(stock_code: str, trade_date_yyyymmdd: str, entries: li
             cur.execute("SELECT 1 FROM TB_STOCK WHERE stock_code=%s LIMIT 1", (stock_code,))
             exists = cur.fetchone() is not None
             if not exists:
-                print(f"⚠️ [DB 저장] TB_STOCK에 stock_code={stock_code} 없음. (FK 위반 가능)")
-                print("   - 먼저 TB_STOCK에 종목을 넣거나, 저장 로직에서 더미 insert를 허용해야 함")
                 # 여기서는 안전하게 스킵
                 return
 
@@ -182,16 +244,116 @@ def db_upsert_trade_daily(stock_code: str, trade_date_yyyymmdd: str, entries: li
                 ON DUPLICATE KEY UPDATE
                     net_buy_qty = VALUES(net_buy_qty)
             """
-            params = [(stock_code, trade_date, inv_type, qty) for inv_type, qty in entries]
+            params = [
+                (stock_code, trade_date, inv_type, qty)
+                for inv_type, qty in entries
+            ]
             cur.executemany(sql, params)
         conn.commit()
-        print(f"✅ [DB 저장] TB_TRADE_DAILY upsert 완료: {len(entries)}건")
     except Exception as e:
         conn.rollback()
-        print(f"❌ [DB 저장] 실패(rollback): {e}")
         raise
     finally:
         conn.close()
+
+
+def db_upsert_trade_daily_with_conn(
+    conn,
+    *,
+    stock_code: str,
+    trade_date_yyyymmdd: str,
+    entries: list[tuple[str, int]],
+    stock_fk_ok: bool = True,
+) -> None:
+    """배치용: TB_TRADE_DAILY 순매수만 (conn 재사용)"""
+    if not entries:
+        return
+
+    trade_date = _yyyymmdd_to_date_str(trade_date_yyyymmdd)
+
+    with conn.cursor() as cur:
+        if not stock_fk_ok:
+            return
+
+        sql = """
+            INSERT INTO TB_TRADE_DAILY (stock_code, trade_date, investor_type, net_buy_qty)
+            VALUES (%s, %s, %s, %s)
+            ON DUPLICATE KEY UPDATE
+                net_buy_qty = VALUES(net_buy_qty)
+        """
+        params = [
+            (stock_code, trade_date, inv_type, qty)
+            for inv_type, qty in entries
+        ]
+        cur.executemany(sql, params)
+
+
+def db_upsert_trade_price(
+    stock_code: str,
+    trade_date_yyyymmdd: str,
+    high_price: Optional[int],
+    low_price: Optional[int],
+    close_price: Optional[int],
+) -> None:
+    """TB_TRADE_PRICE: 일자·종목별 고/저/종 (순매수 이후에 호출)"""
+    if high_price is None and low_price is None and close_price is None:
+        return
+
+    trade_date = _yyyymmdd_to_date_str(trade_date_yyyymmdd)
+    conn = get_connection()
+    try:
+        with conn.cursor() as cur:
+            cur.execute("SELECT 1 FROM TB_STOCK WHERE stock_code=%s LIMIT 1", (stock_code,))
+            if cur.fetchone() is None:
+                return
+            cur.execute(
+                """
+                INSERT INTO TB_TRADE_PRICE (stock_code, trade_date, high_price, low_price, close_price)
+                VALUES (%s, %s, %s, %s, %s)
+                ON DUPLICATE KEY UPDATE
+                    high_price = COALESCE(VALUES(high_price), high_price),
+                    low_price = COALESCE(VALUES(low_price), low_price),
+                    close_price = COALESCE(VALUES(close_price), close_price)
+                """,
+                (stock_code, trade_date, high_price, low_price, close_price),
+            )
+        conn.commit()
+    except Exception:
+        conn.rollback()
+        raise
+    finally:
+        conn.close()
+
+
+def db_upsert_trade_price_with_conn(
+    conn,
+    *,
+    stock_code: str,
+    trade_date_yyyymmdd: str,
+    high_price: Optional[int],
+    low_price: Optional[int],
+    close_price: Optional[int],
+    stock_fk_ok: bool = True,
+) -> None:
+    """배치용: TB_TRADE_PRICE (TB_TRADE_DAILY 저장 직후 같은 트랜잭션에서 호출)"""
+    if high_price is None and low_price is None and close_price is None:
+        return
+    if not stock_fk_ok:
+        return
+
+    trade_date = _yyyymmdd_to_date_str(trade_date_yyyymmdd)
+    with conn.cursor() as cur:
+        cur.execute(
+            """
+            INSERT INTO TB_TRADE_PRICE (stock_code, trade_date, high_price, low_price, close_price)
+            VALUES (%s, %s, %s, %s, %s)
+            ON DUPLICATE KEY UPDATE
+                high_price = COALESCE(VALUES(high_price), high_price),
+                low_price = COALESCE(VALUES(low_price), low_price),
+                close_price = COALESCE(VALUES(close_price), close_price)
+            """,
+            (stock_code, trade_date, high_price, low_price, close_price),
+        )
 
 
 def get_date_range(start_date_yyyymmdd: str, end_date_yyyymmdd: str) -> List[str]:
@@ -221,12 +383,22 @@ def get_kospi_stock_codes() -> List[str]:
     finally:
         conn.close()
 
-def get_max_trade_date() -> Optional[str]:
-    """TB_TRADE_DAILY의 마지막 수집일 (YYYYMMDD) 반환"""
+def get_max_trade_date(stock_code: Optional[str] = None) -> Optional[str]:
+    """
+    TB_TRADE_DAILY의 마지막 수집일 (YYYYMMDD) 반환
+    - stock_code가 None이면 테이블 전체 기준
+    - stock_code가 주어지면 해당 종목 기준
+    """
     conn = get_connection()
     try:
         with conn.cursor() as cur:
-            cur.execute("SELECT MAX(trade_date) FROM TB_TRADE_DAILY")
+            if stock_code:
+                cur.execute(
+                    "SELECT MAX(trade_date) FROM TB_TRADE_DAILY WHERE stock_code=%s",
+                    (stock_code,),
+                )
+            else:
+                cur.execute("SELECT MAX(trade_date) FROM TB_TRADE_DAILY")
             row = cur.fetchone()
             if not row or not row[0]:
                 return None
@@ -243,14 +415,9 @@ def get_access_token(force_refresh: bool = False) -> str:
     # 캐시된 토큰이 있고 아직 유효하면 재사용
     if not force_refresh and _cached_token and _token_expires_at:
         if datetime.now() < _token_expires_at:
-            print("♻️ [토큰] 캐시된 토큰 재사용")
             return _cached_token
-        else:
-            print("⏰ [토큰] 캐시된 토큰 만료, 새로 발급")
-    
-    print("🔑 [토큰 발급] 접근 토큰 발급 요청 시작...")
+
     url = f"{BASE_URL}/oauth2/tokenP"
-    print(f"📡 [토큰 발급] 요청 URL: {url}")
     
     payload = {
         "grant_type": "client_credentials",
@@ -259,16 +426,12 @@ def get_access_token(force_refresh: bool = False) -> str:
     }
     headers = {"content-type": "application/json; charset=utf-8"}
 
-    print("⏳ [토큰 발급] 토큰 발급 요청 중...")
-    
     try:
         r = requests.post(url, headers=headers, data=json.dumps(payload), timeout=20)
         
         # 403 에러 처리
         if r.status_code == 403:
             error_msg = f"403 Forbidden: API 키가 잘못되었거나 권한이 없습니다. KIS_APPKEY / KIS_APPSECRET 확인 필요"
-            print(f"❌ [토큰 발급] {error_msg}")
-            print(f"   응답 내용: {r.text}")
             raise RuntimeError(error_msg)
         
         r.raise_for_status()
@@ -276,34 +439,25 @@ def get_access_token(force_refresh: bool = False) -> str:
 
         token = data.get("access_token")
         if not token:
-            print("❌ [토큰 발급] 토큰 발급 실패:", data)
             raise RuntimeError(f"토큰 발급 실패: {data}")
         
         # 토큰 캐싱 (만료 시간: 23시간 후로 설정, 실제로는 API 응답의 expires_in 사용 가능)
         _cached_token = token
         _token_expires_at = datetime.now() + timedelta(hours=23)  # 안전하게 23시간
-        
-        print("✅ [토큰 발급] 토큰 발급 성공! (캐시됨)")
         return token
     
     except requests.exceptions.RequestException as e:
-        print(f"❌ [토큰 발급] 네트워크 에러: {e}")
         raise
 
 def find_first_list_in_json(obj):
     """응답 JSON에서 '리스트(배열)' 형태의 데이터 중 첫 번째를 찾아 반환"""
-    print("🔍 [데이터 파싱] 리스트 형태 데이터 찾는 중...")
     if isinstance(obj, list):
-        print(f"✅ [데이터 파싱] 리스트 발견! 길이: {len(obj)}")
         return obj
     if isinstance(obj, dict):
-        print(f"📋 [데이터 파싱] 딕셔너리에서 리스트 검색 중... (키 개수: {len(obj.keys())})")
         for k, v in obj.items():
             found = find_first_list_in_json(v)
             if isinstance(found, list) and len(found) > 0:
-                print(f"✅ [데이터 파싱] '{k}' 키에서 리스트 발견! 길이: {len(found)}")
                 return found
-    print("⚠️ [데이터 파싱] 리스트를 찾지 못함")
     return None
 
 def fetch_investor_trade_by_stock_daily(
@@ -316,11 +470,9 @@ def fetch_investor_trade_by_stock_daily(
     URL: /uapi/domestic-stock/v1/quotations/investor-trade-by-stock-daily
     TR_ID: FHPTJ04160001
     """
-    print(f"📊 [KIS API 호출] 종목코드: {stock_code}, 날짜: {date_yyyymmdd}, 시장구분: {market_div}")
     
     token = get_access_token()
     url = f"{BASE_URL}/uapi/domestic-stock/v1/quotations/investor-trade-by-stock-daily"
-    print(f"🌐 [KIS API 호출] 요청 URL: {url}")
 
     headers = {
         "content-type": "application/json; charset=utf-8",
@@ -338,28 +490,21 @@ def fetch_investor_trade_by_stock_daily(
         "FID_ORG_ADJ_PRC": "",               # 공란 입력 (명세서)
         "FID_ETC_CLS_CODE": "",              # 공란 입력 (명세서)
     }
-    print(f"📝 [KIS API 호출] 요청 파라미터: {params}")
 
-    print("⏳ [KIS API 호출] KIS API 요청 중...")
     r = requests.get(url, headers=headers, params=params, timeout=20)
     
     # 401/403 에러 처리 (토큰 만료 또는 권한 없음)
     if r.status_code == 401 or r.status_code == 403:
-        print(f"⚠️ [KIS API 호출] {r.status_code} 에러 발생, 토큰 재발급 시도...")
         # 토큰 강제 갱신
         token = get_access_token(force_refresh=True)
         headers["authorization"] = f"Bearer {token}"
         # 재시도
-        print("🔄 [KIS API 호출] 재시도 중...")
         r = requests.get(url, headers=headers, params=params, timeout=20)
         r.raise_for_status()
     else:
         r.raise_for_status()
     
-    print(f"✅ [KIS API 호출] 응답 받음! HTTP 상태: {r.status_code}")
-    
     result = r.json()
-    print("📥 [KIS API 호출] JSON 파싱 완료")
     return result
 
 @app.get("/")
@@ -371,61 +516,23 @@ def read_root():
 def batch_fetch_trades(
     start_date: str = None,        # None이면 내부에서 자동 계산
     end_date: str = None,          # None이면 오늘로 자동 설정
-    skip_existing: bool = True,    
+    skip_existing: bool = True,
     delay_seconds: float = 0.12
 ):
     """
     코스피 모든 종목의 투자자 매매동향 데이터를 배치로 수집합니다.
-    - start_date: 시작일 (YYYYMMDD 형식)
-    - end_date: 종료일 (YYYYMMDD 형식)
-    - skip_existing: 이미 DB에 있는 데이터는 스킵할지 여부
-    - delay_seconds: 각 종목 처리 후 대기 시간(초)
-    """
-    """
-    DB 상태를 기준으로 자동 수집 기간 결정
-    1) TB_TRADE_DAILY 비어있으면: 최근 365일
-    2) 이미 데이터 있으면: MAX(trade_date)+1 ~ 어제
+    - start_date / end_date 를 명시하면 해당 기간으로 고정
+    - start_date / end_date 를 생략하면, 종목별로 자동 기간 결정:
+      * 해당 종목 데이터가 하나도 없으면: 최근 3년치
+      * 해당 종목 데이터가 있으면: 그 종목의 MAX(trade_date)+1 ~ (오늘 17:10 이후면 오늘, 아니면 어제)
     """
     now = datetime.now()
     yesterday = now - timedelta(days=1)
-    # 21시 이후면 오늘까지, 아니면 어제까지만
-    auto_end_dt = now if now.hour >= 21 else yesterday
+    # 17:10(5시 10분) 이후면 오늘까지, 아니면 어제까지만 (장 마감 후 데이터 반영 시점)
+    auto_end_dt = now if now.time() >= dt_time(17, 10) else yesterday
 
-    # 자동 기간 계산 (start_date/end_date가 없을 때만)
-    if not start_date or not end_date:
-        max_date = get_max_trade_date()
-        if not max_date:
-            # 첫 실행: 최근 365일
-            start_date = (auto_end_dt - timedelta(days=365)).strftime("%Y%m%d")
-            end_date = auto_end_dt.strftime("%Y%m%d")
-        else:
-            # 이후 실행: max_date + 1 ~ (오늘 21시 이후면 오늘, 아니면 어제)
-            max_dt = datetime.strptime(max_date, "%Y%m%d")
-            start_date = (max_dt + timedelta(days=1)).strftime("%Y%m%d")
-            end_date = auto_end_dt.strftime("%Y%m%d")
+    print("🚀 [배치 작업] 시작")
 
-    # 수집할 기간이 없으면 종료
-    if start_date > end_date:
-        print("✅ [배치 작업] 수집할 데이터가 없습니다.")
-        return {
-            "success": True,
-            "message": "수집할 데이터 없음",
-            "stats": {
-                "total_stocks": 0,
-                "total_dates": 0,
-                "processed_stocks": 0,
-                "processed_dates": 0,
-                "skipped_dates": 0,
-                "saved_entries": 0,
-                "errors": []
-            }
-        }
-
-    print("\n" + "="*60)
-    print(f"🚀 [배치 작업] 데이터 수집 시작 (자동 날짜 설정)")
-    print(f"📅 [기간] {start_date} ~ {end_date}")
-    print(f"⏱️ [속도] 대기 시간: {delay_seconds}초")
-    
     try:
         if not APPKEY or not APPSECRET:
             raise HTTPException(
@@ -438,94 +545,141 @@ def batch_fetch_trades(
             raise HTTPException(status_code=500, detail="DB 연결 실패")
         
         # 코스피 종목 코드 목록 가져오기
-        print("📋 [배치 작업] 코스피 종목 코드 목록 조회 중...")
         stock_codes = get_kospi_stock_codes()
-        print(f"✅ [배치 작업] 총 {len(stock_codes)}개 종목 발견")
-        
-        # 날짜 범위 생성
-        date_list = get_date_range(start_date, end_date)
-        print(f"📅 [배치 작업] 거래일 {len(date_list)}일")
-        
+        progress_every = 50
+
         # 통계
         stats = {
             "total_stocks": len(stock_codes),
-            "total_dates": len(date_list),
+            "total_dates": 0,
             "processed_stocks": 0,
             "processed_dates": 0,
             "skipped_dates": 0,
             "saved_entries": 0,
             "errors": []
         }
+
+        print(f"📦 [배치] 대상 종목: {len(stock_codes)}개")
         
         # 각 종목 처리
         for idx, stock_code in enumerate(stock_codes, 1):
-            print(f"\n📊 [배치 작업] [{idx}/{len(stock_codes)}] 종목: {stock_code}")
-            
-            for date_yyyymmdd in date_list:
-                try:
-                    # 중복 체크
-                    if skip_existing and db_check_exists_trade_daily(stock_code, date_yyyymmdd):
-                        stats["skipped_dates"] += 1
-                        continue
-                    
-                    # API 호출
-                    print(f"  📡 [{date_yyyymmdd}] API 호출 중...")
-                    data = fetch_investor_trade_by_stock_daily(
-                        stock_code=stock_code,
-                        date_yyyymmdd=date_yyyymmdd
-                    )
-                    
-                    # 데이터 파싱
-                    rows = find_first_list_in_json(data)
-                    if not rows:
-                        print(f"  ⚠️ [{date_yyyymmdd}] 데이터 없음")
-                        continue
-                    
-                    # 투자자별 데이터 추출
-                    entries = extract_trade_entries(rows)
-                    if not entries:
-                        print(f"  ⚠️ [{date_yyyymmdd}] 추출된 entries 없음")
-                        continue
-                    
-                    # DB 저장
-                    db_upsert_trade_daily(stock_code, date_yyyymmdd, entries)
-                    stats["saved_entries"] += len(entries)
-                    stats["processed_dates"] += 1
-                    print(f"  ✅ [{date_yyyymmdd}] 저장 완료: {len(entries)}건")
-                    
-                except Exception as e:
-                    error_msg = f"{stock_code}/{date_yyyymmdd}: {str(e)}"
-                    stats["errors"].append(error_msg)
-                    print(f"  ❌ [{date_yyyymmdd}] 에러: {e}")
-                    
-                    # 403 에러인 경우 토큰 강제 갱신 시도
-                    if "403" in str(e) or "Forbidden" in str(e):
-                        print(f"  🔄 [{date_yyyymmdd}] 403 에러 발생, 토큰 강제 갱신 시도...")
-                        try:
-                            get_access_token(force_refresh=True)
-                        except Exception as token_err:
-                            print(f"  ⚠️ [{date_yyyymmdd}] 토큰 갱신 실패: {token_err}")
-                            print(f"  ⚠️ [{date_yyyymmdd}] API 키 확인 필요: KIS_APPKEY / KIS_APPSECRET")
-                    
-                    # 에러 발생해도 다음 날짜로 계속 진행
+            if idx == 1 or idx % progress_every == 0 or idx == len(stock_codes):
+                print(f"📊 [배치] 진행중: {idx}/{len(stock_codes)} ({stock_code})")
+            else:
+                # 매 종목마다 "넘어감"이 보이도록 최소 로그
+                print(f"➡️ [배치] 종목 시작: {idx}/{len(stock_codes)} ({stock_code})")
+
+            # 종목당 커넥션 1회만 사용 (날짜 루프에서 재사용)
+            conn_stock = get_connection()
+            try:
+                with conn_stock.cursor() as cur:
+                    cur.execute("SELECT 1 FROM TB_STOCK WHERE stock_code=%s LIMIT 1", (stock_code,))
+                    stock_fk_ok = cur.fetchone() is not None
+
+                # 종목 단위 기간 계산: start_date / end_date 파라미터가 없을 때만 자동
+                if not start_date or not end_date:
+                    max_date = get_max_trade_date(stock_code)
+                    if not max_date:
+                        # 해당 종목 첫 실행: 최근 3년
+                        _start = (auto_end_dt - timedelta(days=365 * 3)).strftime("%Y%m%d")
+                        _end = auto_end_dt.strftime("%Y%m%d")
+                    else:
+                        # 이후 실행: 해당 종목의 max_date + 1 ~ (오늘 17:10 이후면 오늘, 아니면 어제)
+                        max_dt = datetime.strptime(max_date, "%Y%m%d")
+                        _start = (max_dt + timedelta(days=1)).strftime("%Y%m%d")
+                        _end = auto_end_dt.strftime("%Y%m%d")
+                else:
+                    # 명시된 전체 기간을 그대로 사용
+                    _start = start_date
+                    _end = end_date
+
+                # 수집할 기간이 없으면 이 종목 스킵
+                if _start > _end:
+                    print(f"⏭️ [배치] 종목 스킵(기간 없음): {stock_code}")
                     continue
-            
-            stats["processed_stocks"] += 1
-            
-            # 마지막 종목이 아니면 대기
-            if idx < len(stock_codes):
-                print(f"  ⏸️ [{delay_seconds}초 대기 중...]")
-                time.sleep(delay_seconds)
-        
-        print("\n" + "="*60)
-        print("✅ [배치 작업] 완료!")
-        print(f"📊 [배치 작업] 통계:")
-        print(f"   - 처리된 종목: {stats['processed_stocks']}/{stats['total_stocks']}")
-        print(f"   - 처리된 날짜: {stats['processed_dates']}일")
-        print(f"   - 스킵된 날짜: {stats['skipped_dates']}일")
-        print(f"   - 저장된 entries: {stats['saved_entries']}건")
-        print(f"   - 에러: {len(stats['errors'])}건")
-        print("="*60 + "\n")
+
+                date_list = get_date_range(_start, _end)
+                stats["total_dates"] += len(date_list)
+                if idx == 1 or idx % progress_every == 0 or idx == len(stock_codes):
+                    print(f"  기간: {_start}~{_end}, 대상 거래일: {len(date_list)}개")
+
+                # 날짜별 DB exists 체크 대신, 종목/기간 단위로 한 번에 조회
+                existing_dates = (
+                    db_get_existing_trade_dates(stock_code, _start, _end, conn=conn_stock)
+                    if skip_existing
+                    else set()
+                )
+
+                for date_yyyymmdd in date_list:
+                    try:
+                        # 중복 체크(종목/기간 벌크 조회 결과로 스킵)
+                        if skip_existing and date_yyyymmdd in existing_dates:
+                            stats["skipped_dates"] += 1
+                            continue
+
+                        # API 호출
+                        data = fetch_investor_trade_by_stock_daily(
+                            stock_code=stock_code,
+                            date_yyyymmdd=date_yyyymmdd,
+                        )
+
+                        # 데이터 파싱
+                        rows = find_first_list_in_json(data)
+                        if not rows:
+                            continue
+
+                        # 투자자별 데이터 추출 및 가격 추출
+                        entries, high_price, low_price, close_price = extract_trade_entries(rows)
+                        if not entries:
+                            continue
+
+                        # 1) TB_TRADE_DAILY: 투자자별 순매수 먼저
+                        db_upsert_trade_daily_with_conn(
+                            conn_stock,
+                            stock_code=stock_code,
+                            trade_date_yyyymmdd=date_yyyymmdd,
+                            entries=entries,
+                            stock_fk_ok=stock_fk_ok,
+                        )
+                        # 2) TB_TRADE_PRICE: 같은 일자 시세
+                        db_upsert_trade_price_with_conn(
+                            conn_stock,
+                            stock_code=stock_code,
+                            trade_date_yyyymmdd=date_yyyymmdd,
+                            high_price=high_price,
+                            low_price=low_price,
+                            close_price=close_price,
+                            stock_fk_ok=stock_fk_ok,
+                        )
+                        conn_stock.commit()
+                        stats["saved_entries"] += len(entries)
+                        stats["processed_dates"] += 1
+
+                    except Exception as e:
+                        conn_stock.rollback()
+                        error_msg = f"{stock_code}/{date_yyyymmdd}: {str(e)}"
+                        stats["errors"].append(error_msg)
+                        if len(stats["errors"]) <= 5:
+                            print(f"❌ [배치] 에러: {error_msg}")
+
+                        # 403 에러인 경우 토큰 강제 갱신 시도
+                        if "403" in str(e) or "Forbidden" in str(e):
+                            try:
+                                get_access_token(force_refresh=True)
+                            except Exception:
+                                pass
+
+                        # 에러 발생해도 다음 날짜로 계속 진행
+                        continue
+
+                stats["processed_stocks"] += 1
+                print(f"✅ [배치] 종목 완료: {idx}/{len(stock_codes)} ({stock_code})")
+
+                # 마지막 종목이 아니면 대기
+                if idx < len(stock_codes):
+                    time.sleep(delay_seconds)
+            finally:
+                conn_stock.close()
         
         return {
             "success": True,
@@ -534,8 +688,7 @@ def batch_fetch_trades(
         }
     
     except Exception as e:
-        print(f"❌ [배치 작업] 에러 발생: {str(e)}")
-        print("="*60 + "\n")
+        print(f"❌ [배치] 치명적 에러: {e}")
         raise HTTPException(status_code=500, detail=str(e))
 
 @app.get("/api/investor-trade")
@@ -550,13 +703,10 @@ def get_investor_trade(
     - date_yyyymmdd: 날짜 (YYYYMMDD 형식, 기본값: 어제)
     - limit: 반환할 데이터 개수 (기본값: 5)
     """
-    print("\n" + "="*60)
-    print("🚀 [요청 수신] /api/investor-trade 엔드포인트 호출됨")
-    print(f"📋 [요청 파라미터] 종목코드: {stock_code}, 날짜: {date_yyyymmdd}, limit: {limit}")
-    
+    # 진행상태 최소 로그만 남김
+    print("🔄 [요청] 투자자 매매동향 상세 조회 시작")
     try:
         if not APPKEY or not APPSECRET:
-            print("❌ [에러] KIS_APPKEY / KIS_APPSECRET가 설정되지 않음")
             raise HTTPException(
                 status_code=500,
                 detail="KIS_APPKEY / KIS_APPSECRET 를 .env에 설정하세요."
@@ -565,10 +715,8 @@ def get_investor_trade(
         # 날짜가 없으면 어제 날짜 사용
         if not date_yyyymmdd:
             date_yyyymmdd = (datetime.now() - timedelta(days=1)).strftime("%Y%m%d")
-            print(f"📅 [날짜 설정] 날짜가 지정되지 않아 어제 날짜 사용: {date_yyyymmdd}")
         
         # API 호출
-        print("🔄 [처리 시작] KIS API 호출 시작...")
         data = fetch_investor_trade_by_stock_daily(
             stock_code=stock_code,
             date_yyyymmdd=date_yyyymmdd
@@ -578,7 +726,6 @@ def get_investor_trade(
         rows = find_first_list_in_json(data)
         
         if not rows:
-            print("⚠️ [결과] 리스트 형태의 데이터를 찾을 수 없음")
             return {
                 "success": False,
                 "message": "리스트 형태의 데이터를 찾을 수 없습니다.",
@@ -587,26 +734,33 @@ def get_investor_trade(
         
         # limit 개수만큼만 반환 (최대 5개)
         limited_rows = rows[:min(limit, 5)]
-        print(f"✂️ [데이터 제한] 전체 {len(rows)}개 중 {len(limited_rows)}개만 반환")
         
         # 실제 응답 구조 확인용 로그 (디버깅)
         if limited_rows and len(limited_rows) > 0:
-            print(f"🔍 [응답 구조 확인] 첫 번째 row의 키들: {list(limited_rows[0].keys()) if isinstance(limited_rows[0], dict) else 'N/A'}")
-            print(f"📋 [응답 구조 확인] 첫 번째 row 샘플:")
-            print(json.dumps(limited_rows[0], ensure_ascii=False, indent=2) if isinstance(limited_rows[0], dict) else str(limited_rows[0]))
+            pass
 
-        # DB 저장 (필요한 값만 추려서 저장)
-        print("🧪 [DB] 연결 확인(ping) 시도...")
+        # DB 저장 (필요한 값만 추려서 저장, 최고가/최저가/종가 포함)
         if ping_db():
-            entries = extract_trade_entries(limited_rows)
-            print(f"🧩 [DB 저장] 추출된 entries: {entries}")
+            entries, high_price, low_price, close_price = extract_trade_entries(limited_rows)
             try:
-                db_upsert_trade_daily(stock_code=stock_code, trade_date_yyyymmdd=date_yyyymmdd, entries=entries)
+                # 1) 순매수 → TB_TRADE_DAILY, 2) 시세 → TB_TRADE_PRICE
+                db_upsert_trade_daily(
+                    stock_code=stock_code,
+                    trade_date_yyyymmdd=date_yyyymmdd,
+                    entries=entries,
+                )
+                db_upsert_trade_price(
+                    stock_code=stock_code,
+                    trade_date_yyyymmdd=date_yyyymmdd,
+                    high_price=high_price,
+                    low_price=low_price,
+                    close_price=close_price,
+                )
             except Exception as e:
                 # 저장 실패해도 조회 응답은 그대로 반환
-                print(f"⚠️ [DB 저장] 저장 실패(응답은 반환): {e}")
+                pass
         else:
-            print("⚠️ [DB] ping 실패로 인해 저장 스킵")
+            pass
         
         result = {
             "success": True,
@@ -615,15 +769,52 @@ def get_investor_trade(
             "data": limited_rows
         }
         
-        print("✅ [완료] 요청 처리 완료! 응답 반환")
-        print("="*60 + "\n")
+        _builtins.print("요청성공")
         return result
     
     except Exception as e:
-        print(f"❌ [에러 발생] {str(e)}")
-        print("="*60 + "\n")
+        print(f"❌ [요청] 실패: {e}")
         raise HTTPException(status_code=500, detail=str(e))
 
 if __name__ == "__main__":
+    import argparse
+    import threading
     import uvicorn
-    uvicorn.run(app, host="0.0.0.0", port=8000)
+
+    parser = argparse.ArgumentParser(description="KIS 일별 수급 수집 서버/배치 실행")
+    parser.add_argument("--host", default="0.0.0.0")
+    parser.add_argument("--port", type=int, default=8000)
+    parser.add_argument(
+        "--auto-batch",
+        action="store_true",
+        help="서버 기동 후 배치 수집을 백그라운드로 자동 시작",
+    )
+    parser.add_argument(
+        "--batch-only",
+        action="store_true",
+        help="서버 없이 배치 수집만 실행 후 종료",
+    )
+    parser.add_argument("--start-date", default=None, help="배치 시작일(YYYYMMDD). 미지정 시 자동")
+    parser.add_argument("--end-date", default=None, help="배치 종료일(YYYYMMDD). 미지정 시 자동")
+    parser.add_argument("--delay-seconds", type=float, default=0.12)
+    parser.add_argument("--no-skip-existing", action="store_true", help="기존 데이터 스킵 비활성화")
+    args = parser.parse_args()
+
+    def _run_batch() -> None:
+        # FastAPI 핸들러를 직접 호출해도 동작(동기 함수)
+        try:
+            batch_fetch_trades(
+                start_date=args.start_date,
+                end_date=args.end_date,
+                skip_existing=not args.no_skip_existing,
+                delay_seconds=args.delay_seconds,
+            )
+        except Exception as e:
+            print(f"❌ [배치] 실행 실패: {e}")
+
+    if args.batch_only:
+        _run_batch()
+    else:
+        if args.auto_batch:
+            threading.Thread(target=_run_batch, daemon=True).start()
+        uvicorn.run(app, host=args.host, port=args.port)
