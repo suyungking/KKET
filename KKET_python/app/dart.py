@@ -1174,9 +1174,9 @@ def update_dart_summary_auto(
     불필요한 DART 호출을 줄임 (_should_skip_dart_reprt_redundant 참고).
     """
     current_year = datetime.now().year
-    # 사업연도 end: 올해(당기) 재무는 아직 공시 전인 경우가 많아 제외 (DART 013 방지)
+    # 첫 적재: 올해-3부터. 이후 실행: 당기 포함해 새 공시만 추가 (없으면 013으로 스킵)
     start_year = current_year - 3
-    end_year = current_year - 1
+    end_year = current_year
 
     conn = get_connection()
     try:
@@ -1197,7 +1197,7 @@ def update_dart_summary_auto(
     combos = (end_year - start_year + 1) * len(reprt_codes)
     print(
         f"📅 자동 수집 연도: {start_year}~{end_year} "
-        f"(연도×보고서 {combos}회/종목, 당기연도 제외, 이미 있으면 스킵"
+        f"(연도×보고서 {combos}회/종목, 당기 포함·없으면 스킵, 이미 있으면 스킵"
         f"{', 보고서 중복 스킵 ON' if smart_skip_redundant_reprt else ''})"
     )
 

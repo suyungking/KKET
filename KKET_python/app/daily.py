@@ -109,6 +109,22 @@ INVESTOR_NAME_NORMALIZATION: dict[str, str] = {
 }
 
 
+def extract_api_trade_date_yyyymmdd(rows: list) -> Optional[str]:
+    """
+    KIS 응답 첫 row의 실제 영업일(stck_bsop_date)을 YYYYMMDD로 반환.
+    공휴일 등 비거래일에 요청하면 API가 직전 거래일 데이터를 주는 경우가 있어,
+    요청일과 이 값이 다를 때는 저장하면 안 된다.
+    """
+    if not rows or not isinstance(rows[0], dict):
+        return None
+    r0 = rows[0]
+    raw = r0.get("stck_bsop_date") or r0.get("STCK_BSOP_DATE") or ""
+    s = str(raw).replace("-", "").replace(".", "").strip()
+    if len(s) == 8 and s.isdigit():
+        return s
+    return None
+
+
 def extract_trade_entries(rows: list[dict]) -> tuple[list[tuple[str, int]], Optional[int], Optional[int], Optional[int]]:
     """
     KIS 응답의 rows에서 (investor_type, net_buy_qty) 리스트와
@@ -357,7 +373,11 @@ def db_upsert_trade_price_with_conn(
 
 
 def get_date_range(start_date_yyyymmdd: str, end_date_yyyymmdd: str) -> List[str]:
-    """시작일부터 종료일까지의 모든 날짜를 YYYYMMDD 리스트로 반환 (거래일만)"""
+    """
+    시작일~종료일 중 월~금(주말 제외) YYYYMMDD 리스트.
+    공휴일은 여기서 걸러지지 않으므로, 저장 전에 API stck_bsop_date와
+    요청일이 일치할 때만 upsert 해야 한다.
+    """
     start = datetime.strptime(start_date_yyyymmdd, "%Y%m%d")
     end = datetime.strptime(end_date_yyyymmdd, "%Y%m%d")
     
@@ -555,6 +575,7 @@ def batch_fetch_trades(
             "processed_stocks": 0,
             "processed_dates": 0,
             "skipped_dates": 0,
+            "skipped_non_trading": 0,
             "saved_entries": 0,
             "errors": []
         }
@@ -628,16 +649,22 @@ def batch_fetch_trades(
                         if not rows:
                             continue
 
+                        # 공휴일 등: API가 직전 거래일 데이터를 주면 요청일과 다름 → 저장 금지
+                        api_trade_date = extract_api_trade_date_yyyymmdd(rows)
+                        if not api_trade_date or api_trade_date != date_yyyymmdd:
+                            stats["skipped_non_trading"] += 1
+                            continue
+
                         # 투자자별 데이터 추출 및 가격 추출
                         entries, high_price, low_price, close_price = extract_trade_entries(rows)
                         if not entries:
                             continue
 
-                        # 1) TB_TRADE_DAILY: 투자자별 순매수 먼저
+                        # 1) TB_TRADE_DAILY: 투자자별 순매수 먼저 (실제 영업일만)
                         db_upsert_trade_daily_with_conn(
                             conn_stock,
                             stock_code=stock_code,
-                            trade_date_yyyymmdd=date_yyyymmdd,
+                            trade_date_yyyymmdd=api_trade_date,
                             entries=entries,
                             stock_fk_ok=stock_fk_ok,
                         )
@@ -645,7 +672,7 @@ def batch_fetch_trades(
                         db_upsert_trade_price_with_conn(
                             conn_stock,
                             stock_code=stock_code,
-                            trade_date_yyyymmdd=date_yyyymmdd,
+                            trade_date_yyyymmdd=api_trade_date,
                             high_price=high_price,
                             low_price=low_price,
                             close_price=close_price,
@@ -740,25 +767,28 @@ def get_investor_trade(
             pass
 
         # DB 저장 (필요한 값만 추려서 저장, 최고가/최저가/종가 포함)
+        # 요청일과 API 실제 영업일이 같을 때만 저장 (공휴일 캐리오버 방지)
         if ping_db():
-            entries, high_price, low_price, close_price = extract_trade_entries(limited_rows)
-            try:
-                # 1) 순매수 → TB_TRADE_DAILY, 2) 시세 → TB_TRADE_PRICE
-                db_upsert_trade_daily(
-                    stock_code=stock_code,
-                    trade_date_yyyymmdd=date_yyyymmdd,
-                    entries=entries,
-                )
-                db_upsert_trade_price(
-                    stock_code=stock_code,
-                    trade_date_yyyymmdd=date_yyyymmdd,
-                    high_price=high_price,
-                    low_price=low_price,
-                    close_price=close_price,
-                )
-            except Exception as e:
-                # 저장 실패해도 조회 응답은 그대로 반환
-                pass
+            api_trade_date = extract_api_trade_date_yyyymmdd(limited_rows)
+            if api_trade_date and api_trade_date == date_yyyymmdd:
+                entries, high_price, low_price, close_price = extract_trade_entries(limited_rows)
+                try:
+                    # 1) 순매수 → TB_TRADE_DAILY, 2) 시세 → TB_TRADE_PRICE
+                    db_upsert_trade_daily(
+                        stock_code=stock_code,
+                        trade_date_yyyymmdd=api_trade_date,
+                        entries=entries,
+                    )
+                    db_upsert_trade_price(
+                        stock_code=stock_code,
+                        trade_date_yyyymmdd=api_trade_date,
+                        high_price=high_price,
+                        low_price=low_price,
+                        close_price=close_price,
+                    )
+                except Exception as e:
+                    # 저장 실패해도 조회 응답은 그대로 반환
+                    pass
         else:
             pass
         

@@ -107,10 +107,10 @@ const chartOptions = (n) => ({
     legend: { display: false },
     tooltip: {
       displayColors: false,
-      backgroundColor: 'rgba(15, 23, 42, 0.94)',
-      titleColor: '#e2e8f0',
-      bodyColor: '#cbd5e1',
-      borderColor: 'rgba(148, 163, 184, 0.25)',
+      backgroundColor: 'rgba(255, 255, 255, 0.97)',
+      titleColor: '#0f172a',
+      bodyColor: '#475569',
+      borderColor: 'rgba(226, 232, 240, 0.95)',
       borderWidth: 1,
       padding: 10,
       callbacks: {
@@ -134,7 +134,7 @@ const chartOptions = (n) => ({
       min: -0.5,
       max: n - 0.5,
       ticks: {
-        color: '#94a3b8',
+        color: '#64748b',
         maxRotation: 0,
         autoSkip: true,
         maxTicksLimit: 14,
@@ -149,14 +149,14 @@ const chartOptions = (n) => ({
           return parts.length === 3 ? `${Number(parts[1])}/${Number(parts[2])}` : s
         },
       },
-      grid: { color: 'rgba(148, 163, 184, 0.12)' },
+      grid: { color: 'rgba(15, 23, 42, 0.06)' },
     },
     y: {
       ticks: {
-        color: '#94a3b8',
+        color: '#64748b',
         callback: (v) => (Number.isFinite(v) ? Number(v).toLocaleString('ko-KR') : v),
       },
-      grid: { color: 'rgba(148, 163, 184, 0.12)' },
+      grid: { color: 'rgba(15, 23, 42, 0.06)' },
     },
   },
 })
@@ -178,13 +178,13 @@ const buildChart = () => {
           label: '일봉',
           data,
           borderColors: {
-            up: '#60a5fa',
-            down: '#f87171',
+            up: '#dc2626',
+            down: '#2563eb',
             unchanged: '#94a3b8',
           },
           backgroundColors: {
-            up: 'rgba(96, 165, 250, 0.35)',
-            down: 'rgba(248, 113, 113, 0.35)',
+            up: 'rgba(220, 38, 38, 0.25)',
+            down: 'rgba(37, 99, 235, 0.22)',
             unchanged: 'rgba(148, 163, 184, 0.35)',
           },
         },
@@ -268,9 +268,6 @@ onBeforeUnmount(() => destroyChart())
   <div v-if="hasData" class="candle-card">
     <div class="candle-card__head">
       <span class="candle-card__title">일봉</span>
-      <span class="candle-card__hint">
-        아래 투자자 기간과 별개 · 휠 확대·축소 · 드래그 이동 · 왼쪽 끝에서 과거 자동 로드
-      </span>
     </div>
     <div class="candle-card__chart" :class="{ 'candle-card__chart--loading': loadingOlder }">
       <canvas ref="canvasEl" />
@@ -285,10 +282,10 @@ onBeforeUnmount(() => destroyChart())
 .candle-card {
   margin-bottom: 1.25rem;
   padding: 1rem 1.25rem 1.15rem;
-  background: rgba(30, 41, 59, 0.85);
-  border: 1px solid rgba(148, 163, 184, 0.2);
+  background: #fff;
+  border: 1px solid #e2e8f0;
   border-radius: 0.75rem;
-  backdrop-filter: blur(8px);
+  box-shadow: 0 1px 3px rgba(15, 23, 42, 0.06);
 }
 
 .candle-card__head {
@@ -302,15 +299,7 @@ onBeforeUnmount(() => destroyChart())
 .candle-card__title {
   font-size: 0.9375rem;
   font-weight: 700;
-  color: #f1f5f9;
-}
-
-.candle-card__hint {
-  flex: 1;
-  min-width: 12rem;
-  font-size: 0.75rem;
-  color: #64748b;
-  line-height: 1.4;
+  color: #0f172a;
 }
 
 .candle-card__chart {
@@ -331,7 +320,7 @@ onBeforeUnmount(() => destroyChart())
 .candle-card__empty {
   margin: 0;
   font-size: 0.875rem;
-  color: #94a3b8;
+  color: #64748b;
   text-align: center;
 }
 </style>

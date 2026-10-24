@@ -634,7 +634,7 @@ const deltaClass = (v) => {
 
 /** 종가 등락: 상승 빨강 · 하락 파랑 (국내 흔한 표기) */
 const priceDeltaClass = (v) => {
-  if (v == null || Number.isNaN(Number(v))) return 'delta--muted'
+  if (v == null || Number.isNaN(Number(v))) return 'delta-price--muted'
   return Number(v) >= 0 ? 'delta-price--up' : 'delta-price--down'
 }
 
@@ -680,13 +680,13 @@ watch(corpCode, fetchDetail, { immediate: true })
 </script>
 
 <template>
-  <div class="dart-page dart-page--dark">
+  <div class="dart-page dart-page--light">
     <div class="dart-page__inner">
       <button type="button" class="btn-back" @click="back">
         ← 뒤로가기
       </button>
 
-      <header class="card card--header card--glass">
+      <header class="card card--header">
         <div class="header-main">
           <div class="header-title-stack">
             <h1 class="page-title">{{ stockName || '기업 상세' }}</h1>
@@ -867,7 +867,7 @@ watch(corpCode, fetchDetail, { immediate: true })
         :series="financialChartSeries"
       />
 
-      <section v-if="!error" class="card card--table card--glass">
+      <section v-if="!error" class="card card--table">
         <div class="table-card-head">
           <h2 class="section-title section-title--sm">요약 재무정보</h2>
           <span class="table-card-head__unit">(단위 : 억원)</span>
@@ -1008,12 +1008,12 @@ watch(corpCode, fetchDetail, { immediate: true })
 </template>
 
 <style scoped>
-.dart-page--dark {
+.dart-page--light {
   min-height: 100vh;
   width: 100%;
   text-align: left;
-  background: linear-gradient(165deg, #0f172a 0%, #1e293b 45%, #0f172a 100%);
-  color: #e2e8f0;
+  background: #f0f2f5;
+  color: #0f172a;
 }
 
 .dart-page__inner {
@@ -1026,14 +1026,10 @@ watch(corpCode, fetchDetail, { immediate: true })
 }
 
 .card {
-  background: rgba(30, 41, 59, 0.85);
-  border: 1px solid rgba(148, 163, 184, 0.2);
+  background: #fff;
+  border: 1px solid #e2e8f0;
   border-radius: 0.75rem;
-  box-shadow: 0 4px 24px rgba(0, 0, 0, 0.25);
-}
-
-.card--glass {
-  backdrop-filter: blur(8px);
+  box-shadow: 0 1px 3px rgba(15, 23, 42, 0.06);
 }
 
 .card--header {
@@ -1071,14 +1067,14 @@ watch(corpCode, fetchDetail, { immediate: true })
   margin: 0;
   font-size: 0.875rem;
   font-weight: 500;
-  color: #94a3b8;
+  color: #64748b;
 }
 
 .header-market-line__code {
   margin-left: 0.4rem;
   font-family: ui-monospace, SFMono-Regular, Menlo, Monaco, Consolas, monospace;
   font-size: 0.875rem;
-  color: #cbd5e1;
+  color: #334155;
   font-weight: 600;
 }
 
@@ -1119,7 +1115,7 @@ watch(corpCode, fetchDetail, { immediate: true })
   font-size: 1.75rem;
   font-weight: 700;
   letter-spacing: -0.02em;
-  color: #f8fafc;
+  color: #0f172a;
 }
 
 .header-price__delta {
@@ -1130,11 +1126,11 @@ watch(corpCode, fetchDetail, { immediate: true })
 .header-mcap {
   margin: 0.35rem 0 0;
   font-size: 0.8125rem;
-  color: #94a3b8;
+  color: #64748b;
 }
 
 .header-mcap__val {
-  color: #cbd5e1;
+  color: #334155;
   font-weight: 600;
 }
 
@@ -1144,7 +1140,7 @@ watch(corpCode, fetchDetail, { immediate: true })
   font-weight: 700;
   letter-spacing: -0.02em;
   line-height: 1.15;
-  color: #f8fafc;
+  color: #0f172a;
 }
 
 @media (min-width: 640px) {
@@ -1170,16 +1166,16 @@ watch(corpCode, fetchDetail, { immediate: true })
 .pill-toggle {
   display: inline-flex;
   padding: 0.2rem;
-  background: rgba(15, 23, 42, 0.6);
+  background: #f1f5f9;
   border-radius: 9999px;
-  border: 1px solid rgba(148, 163, 184, 0.25);
+  border: 1px solid #e2e8f0;
 }
 
 .pill-toggle__btn {
   padding: 0.45rem 1.1rem;
   font-size: 0.8125rem;
   font-weight: 600;
-  color: #94a3b8;
+  color: #64748b;
   background: transparent;
   border: none;
   border-radius: 9999px;
@@ -1188,26 +1184,26 @@ watch(corpCode, fetchDetail, { immediate: true })
 }
 
 .pill-toggle__btn:hover {
-  color: #e2e8f0;
+  color: #334155;
 }
 
 .pill-toggle__btn--active {
-  background: #38bdf8;
-  color: #0f172a;
-  box-shadow: 0 2px 8px rgba(56, 189, 248, 0.35);
+  background: #2563eb;
+  color: #fff;
+  box-shadow: 0 1px 4px rgba(37, 99, 235, 0.35);
 }
 
 .card--alert {
   margin-bottom: 1rem;
   padding: 1rem 1.25rem;
-  border-color: rgba(248, 113, 113, 0.4);
-  background: rgba(127, 29, 29, 0.35);
+  border-color: #fecaca;
+  background: #fef2f2;
 }
 
 .card--alert__text {
   margin: 0;
   font-size: 0.875rem;
-  color: #fecaca;
+  color: #b91c1c;
 }
 
 .btn-back {
@@ -1217,18 +1213,18 @@ watch(corpCode, fetchDetail, { immediate: true })
   padding: 0.5rem 0.9rem;
   font-size: 0.8125rem;
   font-weight: 600;
-  color: #cbd5e1;
-  background: rgba(30, 41, 59, 0.6);
-  border: 1px solid rgba(148, 163, 184, 0.25);
+  color: #475569;
+  background: #fff;
+  border: 1px solid #e2e8f0;
   border-radius: 0.5rem;
   cursor: pointer;
   transition: background 0.15s ease, border-color 0.15s ease, color 0.15s ease;
 }
 
 .btn-back:hover {
-  background: rgba(51, 65, 85, 0.8);
-  border-color: rgba(148, 163, 184, 0.45);
-  color: #f8fafc;
+  background: #f8fafc;
+  border-color: #cbd5e1;
+  color: #0f172a;
 }
 
 .card--indicators {
@@ -1244,7 +1240,7 @@ watch(corpCode, fetchDetail, { immediate: true })
   margin: 0 0 0.5rem;
   font-size: 1.125rem;
   font-weight: 700;
-  color: #f8fafc;
+  color: #0f172a;
 }
 
 .section-title--sm {
@@ -1269,16 +1265,16 @@ watch(corpCode, fetchDetail, { immediate: true })
   flex-direction: column;
   gap: 0.35rem;
   padding: 1rem 1.1rem;
-  background: rgba(15, 23, 42, 0.55);
-  border: 1px solid rgba(148, 163, 184, 0.15);
+  background: #f8fafc;
+  border: 1px solid #e2e8f0;
   border-radius: 0.75rem;
   transition: transform 0.2s ease, box-shadow 0.2s ease, border-color 0.2s ease;
 }
 
 .kpi-card:hover {
-  transform: translateY(-3px);
-  box-shadow: 0 12px 28px rgba(0, 0, 0, 0.35);
-  border-color: rgba(56, 189, 248, 0.25);
+  transform: translateY(-2px);
+  box-shadow: 0 8px 20px rgba(15, 23, 42, 0.08);
+  border-color: #cbd5e1;
 }
 
 .kpi-card__label {
@@ -1293,7 +1289,7 @@ watch(corpCode, fetchDetail, { immediate: true })
   font-size: 1.25rem;
   font-weight: 700;
   letter-spacing: -0.02em;
-  color: #f8fafc;
+  color: #0f172a;
   line-height: 1.2;
 }
 
@@ -1304,7 +1300,7 @@ watch(corpCode, fetchDetail, { immediate: true })
 }
 
 .kpi-card__value--neg {
-  color: #f87171;
+  color: #dc2626;
 }
 
 .kpi-card__delta {
@@ -1319,11 +1315,11 @@ watch(corpCode, fetchDetail, { immediate: true })
 }
 
 .delta--up {
-  color: #4ade80;
+  color: #dc2626;
 }
 
 .delta--down {
-  color: #f87171;
+  color: #2563eb;
 }
 
 .delta--muted {
@@ -1331,11 +1327,15 @@ watch(corpCode, fetchDetail, { immediate: true })
 }
 
 .delta-price--up {
-  color: #f87171;
+  color: #dc2626;
 }
 
 .delta-price--down {
-  color: #60a5fa;
+  color: #2563eb;
+}
+
+.delta-price--muted {
+  color: #64748b;
 }
 
 .kpi-card__hint {
@@ -1357,8 +1357,8 @@ watch(corpCode, fetchDetail, { immediate: true })
   justify-content: space-between;
   gap: 0.5rem 1rem;
   padding: 1rem 1.25rem;
-  border-bottom: 1px solid rgba(148, 163, 184, 0.15);
-  background: rgba(15, 23, 42, 0.4);
+  border-bottom: 1px solid #e5e7eb;
+  background: #fff;
 }
 
 .table-card-head .section-title {
@@ -1368,7 +1368,7 @@ watch(corpCode, fetchDetail, { immediate: true })
 .table-card-head__unit {
   font-size: 0.8125rem;
   font-weight: 600;
-  color: #94a3b8;
+  color: #6b7280;
 }
 
 .table-scroll {
@@ -1387,9 +1387,9 @@ watch(corpCode, fetchDetail, { immediate: true })
   padding: 0.7rem 0.85rem;
   font-weight: 600;
   white-space: nowrap;
-  background: #0f172a;
-  color: #e2e8f0;
-  border-bottom: 1px solid rgba(56, 189, 248, 0.15);
+  background: #fff;
+  color: #111827;
+  border-bottom: 1px solid #e5e7eb;
 }
 
 .fin-table__th--text {
@@ -1412,59 +1412,55 @@ watch(corpCode, fetchDetail, { immediate: true })
 }
 
 .fin-table__tr {
-  transition: background 0.15s ease;
-  background: rgba(30, 41, 59, 0.35);
+  background: #fff;
 }
 
-.fin-table__tr:hover {
-  background: rgba(51, 65, 85, 0.55);
+.fin-table__tr--latest .fin-table__td:first-child {
+  box-shadow: inset 3px 0 0 #2563eb;
 }
 
-.fin-table__tr--latest {
-  background: rgba(56, 189, 248, 0.08);
-}
-
-.fin-table__tr--latest:hover {
-  background: rgba(56, 189, 248, 0.14);
+.fin-table__tr--latest:hover .fin-table__td:first-child {
+  box-shadow: inset 3px 0 0 #1d4ed8;
 }
 
 .fin-table__year-band td {
-  padding: 0.55rem 0.85rem;
+  padding: 0.6rem 0.85rem;
   font-weight: 700;
   font-size: 0.75rem;
   text-align: left;
-  color: #cbd5e1;
-  background: rgba(15, 23, 42, 0.9);
-  border-bottom: 1px solid rgba(148, 163, 184, 0.2);
+  color: #111827;
+  background: #f5f5f5;
+  border-top: 1px solid #e5e7eb;
+  border-bottom: 1px solid #e5e7eb;
 }
 
 .fin-table__td {
   padding: 0.7rem 0.85rem;
-  border-bottom: 1px solid rgba(148, 163, 184, 0.1);
+  border-bottom: 1px solid #e5e7eb;
   vertical-align: middle;
 }
 
 .fin-table__td--text {
   text-align: left;
-  color: #cbd5e1;
+  color: #4b5563;
   font-weight: 500;
 }
 
 .fin-table__td--num {
   text-align: right;
   font-variant-numeric: tabular-nums;
-  color: #f1f5f9;
+  color: #0f172a;
   font-weight: 500;
 }
 
 .fin-table__td--empty {
   text-align: center;
-  color: #64748b;
+  color: #6b7280;
   padding: 1.5rem 1rem;
 }
 
 .fin-table__neg {
-  color: #f87171;
+  color: #dc2626;
   font-weight: 600;
 }
 
@@ -1478,17 +1474,17 @@ watch(corpCode, fetchDetail, { immediate: true })
   padding: 0.55rem 1.25rem;
   font-size: 0.8125rem;
   font-weight: 600;
-  color: #e2e8f0;
-  background: rgba(30, 41, 59, 0.8);
-  border: 1px solid rgba(148, 163, 184, 0.25);
+  color: #334155;
+  background: #fff;
+  border: 1px solid #e2e8f0;
   border-radius: 9999px;
   cursor: pointer;
   transition: background 0.15s ease, border-color 0.15s ease, transform 0.15s ease;
 }
 
 .btn-load-more:hover {
-  background: rgba(51, 65, 85, 0.95);
-  border-color: rgba(56, 189, 248, 0.35);
+  background: #f8fafc;
+  border-color: #2563eb;
   transform: translateY(-1px);
 }
 </style>

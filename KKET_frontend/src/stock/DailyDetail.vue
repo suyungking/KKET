@@ -31,8 +31,16 @@ const presetKey = ref('1m')
 const investorRangeSummary = ref('')
 const rangeModalOpen = ref(false)
 
+/** 연기금등 기간 합계 (직접설정) */
+const pensionRangeModalOpen = ref(false)
+const pensionRangeSummary = ref('')
+const pensionNetQty = ref(null)
+const loadingPension = ref(false)
+const pensionError = ref('')
+
 /** 일봉 최초 로드 시 최신일 기준 개월 수 (투자자 1·3·6개월과 무관) */
 const CHART_INITIAL_MONTHS = 12
+const PENSION_INVESTOR_TYPE = '연기금등'
 
 const periodOptions = [
   { key: '1m', label: '1개월', months: 1 },
@@ -217,7 +225,7 @@ const formatDeltaPercent = (v) => {
   return `${sign} ${Math.abs(Number(v)).toFixed(1)}%`
 }
 
-/** 종가 등락: 상승 빨강 · 하락 파랑 */
+/** 종가 등락(라이트): 상승 빨강 · 하락 파랑 */
 const priceDeltaClass = (v) => {
   if (v == null || Number.isNaN(Number(v))) return 'delta-price--muted'
   return Number(v) >= 0 ? 'delta-price--up' : 'delta-price--down'
@@ -237,6 +245,15 @@ const getSignClass = (value) => {
   const num = Number(value)
   if (Number.isNaN(num) || num === 0) return 'zero'
   return num < 0 ? 'negative' : 'positive'
+}
+
+/** 연기금 합계 표시: +1,234 / -235 / 0 */
+const formatSignedQty = (value) => {
+  if (value === null || value === undefined || Number.isNaN(Number(value))) return '—'
+  const num = Number(value)
+  if (num === 0) return '0'
+  const abs = Math.abs(num).toLocaleString('ko-KR')
+  return num > 0 ? `+${abs}` : `-${abs}`
 }
 
 const toDate = (value) => {
@@ -290,6 +307,9 @@ const applyDetailMeta = (data) => {
 const clearPage = () => {
   candleRows.value = []
   investorRows.value = []
+  pensionRangeSummary.value = ''
+  pensionNetQty.value = null
+  pensionError.value = ''
   applyDetailMeta({
     stockCode: stockCode.value,
     stockName: '',
@@ -310,6 +330,9 @@ const loadStockPage = async () => {
   pastExhausted.value = false
   presetKey.value = '1m'
   investorRangeSummary.value = ''
+  pensionRangeSummary.value = ''
+  pensionNetQty.value = null
+  pensionError.value = ''
 
   try {
     const { data } = await axios.get('/api/stock/daily/detail', {
@@ -374,8 +397,18 @@ const applyInvestorPreset = async (rangeKey, months) => {
 }
 
 const onPresetSelectChange = (e) => {
-  const k = e.target.value
+  const el = e.target
+  const k = el instanceof HTMLSelectElement ? el.value : ''
   if (k === '_custom_applied_') return
+  if (k === 'custom') {
+    rangeModalOpen.value = true
+    nextTick(() => {
+      if (el instanceof HTMLSelectElement) {
+        el.value = selectPresetValue.value
+      }
+    })
+    return
+  }
   presetKey.value = k
   investorRangeSummary.value = ''
   const opt = periodOptions.find((o) => o.key === k)
@@ -386,6 +419,44 @@ const onInvestorRangeConfirm = async ({ startDate, endDate }) => {
   error.value = ''
   investorRangeSummary.value = `${startDate.replace(/-/g, '/')} ~ ${endDate.replace(/-/g, '/')}`
   await fetchInvestorRange(startDate, endDate)
+}
+
+/** 연기금등 순매수량 기간 합계 */
+const fetchPensionNetQty = async (startDate, endDate) => {
+  if (!stockCode.value || !startDate || !endDate) return
+
+  loadingPension.value = true
+  pensionError.value = ''
+  try {
+    const { data } = await axios.get('/api/stock/daily/detail', {
+      params: {
+        stockCode: stockCode.value,
+        startDate,
+        endDate
+      }
+    })
+    const rows = data.rows || []
+    let sum = 0
+    let has = false
+    for (const row of rows) {
+      if (row.investorType !== PENSION_INVESTOR_TYPE) continue
+      const n = Number(row.netBuyQty)
+      if (!Number.isFinite(n)) continue
+      sum += n
+      has = true
+    }
+    pensionNetQty.value = has ? sum : 0
+  } catch (err) {
+    pensionError.value = err.message || '연기금 수급 조회 실패'
+    pensionNetQty.value = null
+  } finally {
+    loadingPension.value = false
+  }
+}
+
+const onPensionRangeConfirm = async ({ startDate, endDate }) => {
+  pensionRangeSummary.value = `${startDate.replace(/-/g, '/')} ~ ${endDate.replace(/-/g, '/')}`
+  await fetchPensionNetQty(startDate, endDate)
 }
 
 /** 차트 팬으로 과거 끝에 가까우면: candleRows 앞에만 병합 */
@@ -457,11 +528,11 @@ watch(
 </script>
 
 <template>
-  <section class="daily-detail daily-detail--dark">
+  <section class="daily-detail daily-detail--light">
     <div class="daily-detail__inner">
     <button type="button" class="btn-back" @click="goBack">← 뒤로가기</button>
 
-    <header class="card card--header card--glass">
+    <header class="card card--header">
       <div class="header-main">
         <div class="header-title-stack">
           <h1 class="page-title">{{ displayStockName || '일별 수급 상세' }}</h1>
@@ -503,6 +574,11 @@ watch(
       :latest-date="detail.latestTradeDate || detail.endDate || ''"
       @confirm="onInvestorRangeConfirm"
     />
+    <InvestorRangeModal
+      v-model="pensionRangeModalOpen"
+      :latest-date="detail.latestTradeDate || detail.endDate || ''"
+      @confirm="onPensionRangeConfirm"
+    />
 
     <DailyDetailCandleChart
       v-if="!error"
@@ -529,17 +605,14 @@ watch(
                 value="_custom_applied_"
                 disabled
               >
-                직접설정 적용
+                직접설정 · {{ investorRangeSummary }}
               </option>
               <option v-for="p in periodOptions" :key="p.key" :value="p.key">
                 {{ p.label }}
               </option>
+              <option value="custom">직접설정</option>
             </select>
           </div>
-          <button type="button" class="btn-direct-range" @click="rangeModalOpen = true">
-            직접설정
-          </button>
-          <span v-if="investorRangeSummary" class="investor-range-chip">{{ investorRangeSummary }}</span>
         </div>
       </div>
       <div
@@ -583,17 +656,51 @@ watch(
       </table>
       </div>
     </div>
+
+    <div v-if="!error" class="table-card pension-card">
+      <div class="investor-toolbar">
+        <span class="investor-toolbar__title">연기금 수급량</span>
+        <div class="investor-toolbar__controls">
+          <button
+            type="button"
+            class="btn-pension-range"
+            @click="pensionRangeModalOpen = true"
+          >
+            직접설정
+          </button>
+          <span v-if="pensionRangeSummary" class="pension-range-chip">
+            {{ pensionRangeSummary }}
+          </span>
+        </div>
+      </div>
+      <div class="pension-body">
+        <p v-if="pensionError" class="pension-error">{{ pensionError }}</p>
+        <p v-else-if="loadingPension" class="loading-inline pension-loading">
+          데이터를 불러오는 중입니다.
+        </p>
+        <p v-else-if="!pensionRangeSummary" class="pension-hint">
+          기간을 직접설정하면 해당 구간 연기금(연기금등) 순매수 합계가 표시됩니다.
+        </p>
+        <p
+          v-else
+          class="pension-total"
+          :class="getSignClass(pensionNetQty)"
+        >
+          {{ formatSignedQty(pensionNetQty) }}
+        </p>
+      </div>
+    </div>
     </div>
   </section>
 </template>
 
 <style scoped>
-.daily-detail--dark {
+.daily-detail--light {
   min-height: 100vh;
   width: 100%;
   text-align: left;
-  background: linear-gradient(165deg, #0f172a 0%, #1e293b 45%, #0f172a 100%);
-  color: #e2e8f0;
+  background: #f0f2f5;
+  color: #0f172a;
 }
 
 .daily-detail__inner {
@@ -611,9 +718,9 @@ watch(
   padding: 0.5rem 0.9rem;
   font-size: 0.8125rem;
   font-weight: 600;
-  color: #cbd5e1;
-  background: rgba(30, 41, 59, 0.6);
-  border: 1px solid rgba(148, 163, 184, 0.25);
+  color: #475569;
+  background: #fff;
+  border: 1px solid #e2e8f0;
   border-radius: 0.5rem;
   cursor: pointer;
   transition:
@@ -623,20 +730,16 @@ watch(
 }
 
 .btn-back:hover {
-  background: rgba(51, 65, 85, 0.8);
-  border-color: rgba(148, 163, 184, 0.45);
-  color: #f8fafc;
+  background: #f8fafc;
+  border-color: #cbd5e1;
+  color: #0f172a;
 }
 
 .card {
-  background: rgba(30, 41, 59, 0.85);
-  border: 1px solid rgba(148, 163, 184, 0.2);
+  background: #fff;
+  border: 1px solid #e2e8f0;
   border-radius: 0.75rem;
-  box-shadow: 0 4px 24px rgba(0, 0, 0, 0.25);
-}
-
-.card--glass {
-  backdrop-filter: blur(8px);
+  box-shadow: 0 1px 3px rgba(15, 23, 42, 0.06);
 }
 
 .card--header {
@@ -674,14 +777,14 @@ watch(
   margin: 0;
   font-size: 0.875rem;
   font-weight: 500;
-  color: #94a3b8;
+  color: #64748b;
 }
 
 .header-market-line__code {
   margin-left: 0.4rem;
   font-family: ui-monospace, SFMono-Regular, Menlo, Monaco, Consolas, monospace;
   font-size: 0.875rem;
-  color: #cbd5e1;
+  color: #334155;
   font-weight: 600;
 }
 
@@ -692,9 +795,9 @@ watch(
   padding: 0.45rem 0.85rem;
   font-size: 0.8125rem;
   font-weight: 600;
-  color: #bfdbfe;
-  background: rgba(37, 99, 235, 0.2);
-  border: 1px solid rgba(96, 165, 250, 0.45);
+  color: #1d4ed8;
+  background: #eff6ff;
+  border: 1px solid #bfdbfe;
   border-radius: 0.5rem;
   cursor: pointer;
   transition:
@@ -704,9 +807,9 @@ watch(
 }
 
 .btn-dart-link:hover {
-  background: rgba(37, 99, 235, 0.35);
-  border-color: rgba(147, 197, 253, 0.65);
-  color: #eff6ff;
+  background: #dbeafe;
+  border-color: #93c5fd;
+  color: #1e40af;
 }
 
 .header-main .page-title {
@@ -719,7 +822,7 @@ watch(
   font-weight: 700;
   letter-spacing: -0.02em;
   line-height: 1.15;
-  color: #f8fafc;
+  color: #0f172a;
 }
 
 @media (min-width: 640px) {
@@ -771,7 +874,7 @@ watch(
   font-size: 1.75rem;
   font-weight: 700;
   letter-spacing: -0.02em;
-  color: #f8fafc;
+  color: #0f172a;
 }
 
 .header-price__delta {
@@ -780,11 +883,11 @@ watch(
 }
 
 .delta-price--up {
-  color: #f87171;
+  color: #dc2626;
 }
 
 .delta-price--down {
-  color: #60a5fa;
+  color: #2563eb;
 }
 
 .delta-price--muted {
@@ -805,7 +908,7 @@ watch(
   height: 0;
   border-left: 4px solid transparent;
   border-right: 4px solid transparent;
-  border-top: 5px solid #94a3b8;
+  border-top: 5px solid #64748b;
   transform: translateY(-25%);
   pointer-events: none;
 }
@@ -816,46 +919,46 @@ watch(
   padding: 0.55rem 2rem 0.55rem 0.85rem;
   font-size: 0.875rem;
   font-weight: 600;
-  color: #e2e8f0;
-  background: rgba(30, 41, 59, 0.95);
-  border: 1px solid rgba(148, 163, 184, 0.35);
+  color: #0f172a;
+  background: #f8fafc;
+  border: 1px solid #e2e8f0;
   border-radius: 0.35rem;
   cursor: pointer;
   outline: none;
 }
 
 .period-select:hover {
-  border-color: rgba(250, 204, 21, 0.45);
+  border-color: #cbd5e1;
 }
 
 .period-select:focus {
-  border-color: #facc15;
-  box-shadow: 0 0 0 1px #facc15;
+  border-color: #2563eb;
+  box-shadow: 0 0 0 2px rgba(37, 99, 235, 0.2);
 }
 
 .period-select option {
-  background: #1e293b;
-  color: #e2e8f0;
+  background: #fff;
+  color: #0f172a;
 }
 
 .error {
   margin-bottom: 16px;
-  color: #fecaca;
+  color: #b91c1c;
 }
 
 .loading-inline {
   padding: 2rem;
   text-align: center;
-  color: #94a3b8;
+  color: #64748b;
   font-size: 0.9375rem;
 }
 
 .table-card {
-  background: rgba(30, 41, 59, 0.85);
-  border: 1px solid rgba(148, 163, 184, 0.2);
+  background: #fff;
+  border: 1px solid #e2e8f0;
   border-radius: 0.75rem;
   overflow: hidden;
-  backdrop-filter: blur(8px);
+  box-shadow: 0 1px 3px rgba(15, 23, 42, 0.06);
 }
 
 .investor-toolbar {
@@ -865,14 +968,14 @@ watch(
   justify-content: space-between;
   gap: 0.75rem 1rem;
   padding: 0.85rem 1.25rem;
-  border-bottom: 1px solid rgba(148, 163, 184, 0.15);
-  background: rgba(15, 23, 42, 0.45);
+  border-bottom: 1px solid #e2e8f0;
+  background: #f8fafc;
 }
 
 .investor-toolbar__title {
   font-size: 0.9375rem;
   font-weight: 700;
-  color: #f1f5f9;
+  color: #0f172a;
 }
 
 .investor-toolbar__controls {
@@ -880,31 +983,6 @@ watch(
   flex-wrap: wrap;
   align-items: center;
   gap: 0.5rem 0.75rem;
-}
-
-.btn-direct-range {
-  padding: 0.5rem 0.85rem;
-  font-size: 0.8125rem;
-  font-weight: 600;
-  color: #facc15;
-  background: rgba(15, 23, 42, 0.55);
-  border: 1px solid rgba(250, 204, 21, 0.45);
-  border-radius: 0.35rem;
-  cursor: pointer;
-}
-
-.btn-direct-range:hover {
-  background: rgba(250, 204, 21, 0.12);
-}
-
-.investor-range-chip {
-  font-size: 0.75rem;
-  font-weight: 600;
-  color: #cbd5e1;
-  padding: 0.35rem 0.65rem;
-  border-radius: 0.35rem;
-  background: rgba(15, 23, 42, 0.5);
-  border: 1px solid rgba(148, 163, 184, 0.2);
 }
 
 .table-wrap {
@@ -927,13 +1005,13 @@ table {
 th,
 td {
   padding: 0.65rem 0.75rem;
-  border-bottom: 1px solid rgba(148, 163, 184, 0.12);
+  border-bottom: 1px solid #e2e8f0;
   text-align: center;
 }
 
 th {
-  background: #0f172a;
-  color: #e2e8f0;
+  background: #f1f5f9;
+  color: #334155;
   white-space: nowrap;
   font-weight: 600;
 }
@@ -944,31 +1022,91 @@ th {
 }
 
 tbody tr {
-  background: rgba(30, 41, 59, 0.35);
+  background: #fff;
 }
 
 tbody tr:nth-child(even) {
-  background: rgba(15, 23, 42, 0.35);
+  background: #f8fafc;
 }
 
 tbody tr:hover {
-  background: rgba(56, 189, 248, 0.08);
+  background: #eff6ff;
 }
 
 .td-date {
-  color: #cbd5e1;
+  color: #475569;
   white-space: nowrap;
 }
 
 .positive {
-  color: #f87171;
+  color: #dc2626;
 }
 
 .negative {
-  color: #60a5fa;
+  color: #2563eb;
 }
 
 .zero {
-  color: #94a3b8;
+  color: #64748b;
+}
+
+.pension-card {
+  margin-top: 1.25rem;
+}
+
+.btn-pension-range {
+  padding: 0.5rem 0.9rem;
+  font-size: 0.8125rem;
+  font-weight: 600;
+  color: #1d4ed8;
+  background: #eff6ff;
+  border: 1px solid #bfdbfe;
+  border-radius: 0.35rem;
+  cursor: pointer;
+}
+
+.btn-pension-range:hover {
+  background: #dbeafe;
+  border-color: #93c5fd;
+}
+
+.pension-range-chip {
+  font-size: 0.75rem;
+  font-weight: 600;
+  color: #475569;
+  padding: 0.35rem 0.65rem;
+  border-radius: 0.35rem;
+  background: #fff;
+  border: 1px solid #e2e8f0;
+}
+
+.pension-body {
+  padding: 1.25rem 1.35rem 1.5rem;
+  text-align: center;
+}
+
+.pension-hint {
+  margin: 0;
+  font-size: 0.875rem;
+  color: #64748b;
+  line-height: 1.5;
+}
+
+.pension-loading {
+  padding: 0.75rem 0;
+}
+
+.pension-error {
+  margin: 0;
+  font-size: 0.875rem;
+  color: #b91c1c;
+}
+
+.pension-total {
+  margin: 0;
+  font-size: 1.75rem;
+  font-weight: 800;
+  letter-spacing: -0.02em;
+  font-variant-numeric: tabular-nums;
 }
 </style>

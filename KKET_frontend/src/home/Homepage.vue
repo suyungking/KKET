@@ -11,6 +11,11 @@ const flowError = ref('')
 const tradeDate = ref(null)
 const flowRows = ref([])
 
+const top5Loading = ref(false)
+const top5Error = ref('')
+const pensionTopDate = ref(null)
+const pensionTopList = ref([])
+
 const INSTITUTIONAL_TYPES = new Set([
   '기관계',
   '금융투자',
@@ -191,9 +196,46 @@ const fetchMarketFlow = async () => {
   }
 }
 
+const fetchPensionTop5 = async () => {
+  top5Loading.value = true
+  top5Error.value = ''
+  try {
+    const { data } = await axios.get('/api/stock/daily/pension-top-buys', { params: { limit: 5 } })
+    pensionTopDate.value = data.tradeDate ?? null
+    pensionTopList.value = data.list || []
+  } catch (e) {
+    top5Error.value = e.message || '연기금 순매수 순위를 불러오지 못했습니다.'
+    pensionTopDate.value = null
+    pensionTopList.value = []
+  } finally {
+    top5Loading.value = false
+  }
+}
+
+const formatPensionDate = computed(() => {
+  const d = pensionTopDate.value
+  return d ? String(d) : '—'
+})
+
+const paddedStockCode = (code) => {
+  if (code == null) return ''
+  const t = String(code).trim()
+  if (/^\d+$/.test(t) && t.length > 0 && t.length < 6) return t.padStart(6, '0')
+  return t
+}
+
+const formatMarketBadge = (m) => {
+  if (m == null || String(m).trim() === '') return '—'
+  const u = String(m).trim().toUpperCase()
+  if (u === 'KOSPI') return '코스피'
+  if (u === 'KOSDAQ') return '코스닥'
+  if (u === 'KONEX') return '코넥스'
+  return String(m).trim()
+}
+
 onMounted(async () => {
   buildLineChart()
-  await fetchMarketFlow()
+  await Promise.all([fetchMarketFlow(), fetchPensionTop5()])
   await nextTick()
   refreshDonuts()
 })
@@ -214,17 +256,9 @@ onBeforeUnmount(() => {
 </script>
 
 <template>
-  <div class="home-shell">
-    <aside class="home-sidebar" aria-label="메뉴">
-      <div class="home-sidebar__brand">kket</div>
-      <nav class="home-sidebar__nav">
-        <RouterLink class="home-nav-link" to="/dart">재무</RouterLink>
-        <RouterLink class="home-nav-link" to="/stock">수급 현황</RouterLink>
-      </nav>
-    </aside>
-
-    <div class="home-main">
-      <main class="home-content">
+  <div class="home-page">
+    <main class="home-content">
+      <div class="home-content-inner">
         <section class="home-row home-row--charts">
           <article class="home-card home-card--chart-wide">
             <div class="home-card__head">
@@ -253,7 +287,7 @@ onBeforeUnmount(() => {
             <article class="home-card home-card--donut">
               <div class="home-card__head home-card__head--compact">
                 <h2 class="home-card__title">당일 매도 비중</h2>
-                <p class="home-card__meta">전 종목 순매수 양·음 절대합 기준</p>
+                <p class="home-card__meta">기준일 {{ formatTradeDate }}</p>
               </div>
               <p v-if="flowError" class="home-card__warn">{{ flowError }}</p>
               <p v-else-if="flowLoading" class="home-card__muted">불러오는 중…</p>
@@ -264,83 +298,62 @@ onBeforeUnmount(() => {
             </article>
           </div>
         </section>
-      </main>
-    </div>
+
+        <section class="home-top5-section" aria-labelledby="home-top5-title">
+          <article class="home-card home-card--top5">
+            <div class="home-card__head home-card__head--row">
+              <div>
+                <h2 id="home-top5-title" class="home-card__title">연기금 매수 종목 TOP 5</h2>
+                <p class="home-card__meta">투자자 <strong>연기금등</strong> · 순매수 상위 · 기준일 {{ formatPensionDate }}</p>
+              </div>
+            </div>
+            <p v-if="top5Error" class="home-card__warn">{{ top5Error }}</p>
+            <p v-else-if="top5Loading" class="home-card__muted">불러오는 중…</p>
+            <div v-else-if="!pensionTopList.length" class="home-top5-empty">해당 일자 연기금 순매수 데이터가 없습니다.</div>
+            <table v-else class="home-top5-table">
+              <thead>
+                <tr>
+                  <th scope="col" class="home-top5-th home-top5-th--rank">순위</th>
+                  <th scope="col" class="home-top5-th">종목코드</th>
+                  <th scope="col" class="home-top5-th">종목명</th>
+                  <th scope="col" class="home-top5-th">시장</th>
+                  <th scope="col" class="home-top5-th home-top5-th--num">순매수량</th>
+                </tr>
+              </thead>
+              <tbody>
+                <tr v-for="(row, idx) in pensionTopList" :key="row.stockCode">
+                  <td class="home-top5-td home-top5-td--rank">{{ idx + 1 }}</td>
+                  <td class="home-top5-td">
+                    <span class="home-top5-code">{{ paddedStockCode(row.stockCode) }}</span>
+                  </td>
+                  <td class="home-top5-td home-top5-td--name">
+                    <RouterLink
+                      class="home-top5-link"
+                      :to="{ path: `/stock/${String(row.stockCode).trim()}`, query: row.stockName ? { stockName: row.stockName } : {} }"
+                    >
+                      {{ row.stockName }}
+                    </RouterLink>
+                  </td>
+                  <td class="home-top5-td">
+                    <span class="home-top5-market">{{ formatMarketBadge(row.market) }}</span>
+                  </td>
+                  <td class="home-top5-td home-top5-td--num">{{ Number(row.netBuyQty || 0).toLocaleString('ko-KR') }}</td>
+                </tr>
+              </tbody>
+            </table>
+          </article>
+        </section>
+      </div>
+    </main>
   </div>
 </template>
 
 <style scoped>
-.home-shell {
+.home-page {
   min-height: 100vh;
   min-height: 100dvh;
-  display: flex;
-  align-items: stretch;
   background: #f1f5f9;
   color: #0f172a;
-  font-family:
-    system-ui,
-    -apple-system,
-    'Segoe UI',
-    Roboto,
-    'Noto Sans KR',
-    sans-serif;
-}
-
-.home-sidebar {
-  width: 220px;
-  flex-shrink: 0;
-  background: #fff;
-  border-right: 1px solid #e2e8f0;
-  padding: 1.25rem 0;
-  display: flex;
-  flex-direction: column;
-  gap: 1.5rem;
-}
-
-.home-sidebar__brand {
-  padding: 0 1.25rem;
-  font-size: 1.125rem;
-  font-weight: 800;
-  letter-spacing: 0.06em;
-  color: #1e293b;
-}
-
-.home-sidebar__nav {
-  display: flex;
-  flex-direction: column;
-  gap: 4px;
-  padding: 0 0.75rem;
-}
-
-.home-nav-link {
-  display: block;
-  padding: 0.65rem 0.85rem;
-  border-radius: 8px;
-  font-size: 0.9375rem;
-  font-weight: 600;
-  color: #475569;
-  text-decoration: none;
-  transition:
-    background 0.12s ease,
-    color 0.12s ease;
-}
-
-.home-nav-link:hover {
-  background: #f1f5f9;
-  color: #0f172a;
-}
-
-.home-nav-link.router-link-active {
-  background: #eff6ff;
-  color: #1d4ed8;
-}
-
-.home-main {
-  flex: 1;
-  min-width: 0;
-  min-height: 0;
-  display: flex;
-  flex-direction: column;
 }
 
 .home-content {
@@ -351,6 +364,13 @@ onBeforeUnmount(() => {
   justify-content: center;
   padding: 1.5rem 1.5rem 2rem;
   box-sizing: border-box;
+}
+
+.home-content-inner {
+  width: 100%;
+  display: flex;
+  flex-direction: column;
+  gap: 1.25rem;
 }
 
 .home-row--charts {
@@ -462,31 +482,98 @@ onBeforeUnmount(() => {
   min-height: 180px;
 }
 
-@media (max-width: 768px) {
-  .home-shell {
-    flex-direction: column;
-    min-height: 100vh;
-    min-height: 100dvh;
-  }
-
-  .home-main {
-    flex: 1;
-    min-height: 0;
-  }
-
-  .home-sidebar {
-    width: 100%;
-    flex-direction: row;
-    align-items: center;
-    flex-wrap: wrap;
-    padding: 0.75rem 1rem;
-    gap: 0.75rem;
-  }
-
-  .home-sidebar__nav {
-    flex-direction: row;
-    flex-wrap: wrap;
-    padding: 0;
-  }
+.home-card__head--row {
+  display: flex;
+  align-items: flex-start;
+  justify-content: space-between;
+  gap: 1rem;
 }
+
+.home-card--top5 {
+  padding-bottom: 1rem;
+}
+
+.home-top5-empty {
+  padding: 1.5rem 0;
+  text-align: center;
+  font-size: 0.8125rem;
+  color: #94a3b8;
+}
+
+.home-top5-table {
+  width: 100%;
+  border-collapse: collapse;
+  font-size: 0.8125rem;
+}
+
+.home-top5-th {
+  text-align: left;
+  padding: 0.5rem 0.65rem;
+  font-weight: 700;
+  color: #475569;
+  border-bottom: 1px solid #e2e8f0;
+  background: #f8fafc;
+}
+
+.home-top5-th--rank {
+  width: 3rem;
+  text-align: center;
+}
+
+.home-top5-th--num {
+  text-align: right;
+}
+
+.home-top5-td {
+  padding: 0.6rem 0.65rem;
+  border-bottom: 1px solid #f1f5f9;
+  color: #334155;
+  vertical-align: middle;
+}
+
+.home-top5-td--rank {
+  text-align: center;
+  font-weight: 700;
+  color: #64748b;
+}
+
+.home-top5-td--name {
+  font-weight: 600;
+}
+
+.home-top5-td--num {
+  text-align: right;
+  font-variant-numeric: tabular-nums;
+  font-weight: 600;
+  color: #0f172a;
+}
+
+.home-top5-code {
+  display: inline-block;
+  padding: 0.15rem 0.45rem;
+  border-radius: 6px;
+  background: #f1f5f9;
+  font-family: ui-monospace, monospace;
+  font-size: 0.75rem;
+  color: #475569;
+}
+
+.home-top5-market {
+  display: inline-block;
+  padding: 0.15rem 0.45rem;
+  border-radius: 6px;
+  background: #eef2ff;
+  font-size: 0.75rem;
+  color: #4338ca;
+}
+
+.home-top5-link {
+  color: #2563eb;
+  text-decoration: none;
+}
+
+.home-top5-link:hover {
+  text-decoration: underline;
+}
+
 </style>

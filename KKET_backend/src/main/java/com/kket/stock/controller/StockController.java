@@ -11,6 +11,7 @@ import org.springframework.web.bind.annotation.RestController;
 
 import com.kket.page.PageResponseVO;
 import com.kket.stock.DTO.MarketInvestorFlowResponseDTO;
+import com.kket.stock.DTO.PensionTopBuysResponseDTO;
 import com.kket.stock.DTO.StockDTO;
 import com.kket.stock.DTO.StockDailyResponseDTO;
 import com.kket.stock.service.Stockservice;
@@ -49,5 +50,14 @@ public class StockController {
         @DateTimeFormat(iso = DateTimeFormat.ISO.DATE) LocalDate tradeDate
     ) {
         return ResponseEntity.ok(stockservice.getMarketInvestorFlow(tradeDate));
+    }
+
+    @GetMapping("/daily/pension-top-buys")
+    public ResponseEntity<PensionTopBuysResponseDTO> pensionTopBuys(
+        @RequestParam(name = "tradeDate", required = false)
+        @DateTimeFormat(iso = DateTimeFormat.ISO.DATE) LocalDate tradeDate,
+        @RequestParam(name = "limit", defaultValue = "5") int limit
+    ) {
+        return ResponseEntity.ok(stockservice.getPensionTopBuys(tradeDate, limit));
     }
 }

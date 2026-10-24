@@ -84,12 +84,27 @@
     <select id="selectMarketInvestorFlow" resultType="com.kket.stock.DTO.MarketInvestorFlowRowDTO">
         SELECT
             investor_type AS investorType,
-            COALESCE(SUM(CASE WHEN net_buy_qty &gt; 0 THEN net_buy_qty ELSE 0 END), 0) AS buyQty,
-            COALESCE(SUM(CASE WHEN net_buy_qty &lt; 0 THEN -net_buy_qty ELSE 0 END), 0) AS sellQty
+            CAST(COALESCE(SUM(CASE WHEN net_buy_qty &gt; 0 THEN net_buy_qty ELSE 0 END), 0) AS SIGNED) AS buyQty,
+            CAST(COALESCE(SUM(CASE WHEN net_buy_qty &lt; 0 THEN -net_buy_qty ELSE 0 END), 0) AS SIGNED) AS sellQty
         FROM TB_TRADE_DAILY
         WHERE trade_date = #{tradeDate}
         GROUP BY investor_type
         ORDER BY investor_type ASC
+    </select>
+
+    <select id="selectPensionTopBuys" resultType="com.kket.stock.DTO.PensionTopBuyDTO">
+        SELECT
+            td.stock_code AS stockCode,
+            s.stock_name AS stockName,
+            s.market AS market,
+            td.net_buy_qty AS netBuyQty
+        FROM TB_TRADE_DAILY td
+        INNER JOIN TB_STOCK s ON s.stock_code = td.stock_code
+        WHERE td.trade_date = #{tradeDate}
+          AND td.investor_type = '연기금등'
+          AND td.net_buy_qty &gt; 0
+        ORDER BY td.net_buy_qty DESC
+        LIMIT #{limit}
     </select>
 
 </mapper>

@@ -53,24 +53,24 @@ const commonOptions = (xRotation = 0) => ({
   interaction: { mode: 'index', intersect: false },
   plugins: {
     legend: {
-      labels: { color: '#94a3b8', boxWidth: 10, font: { size: 11 } },
+      labels: { color: '#64748b', boxWidth: 10, font: { size: 11 } },
     },
     tooltip: {
-      backgroundColor: 'rgba(15, 23, 42, 0.92)',
-      titleColor: '#e2e8f0',
-      bodyColor: '#cbd5e1',
-      borderColor: 'rgba(148, 163, 184, 0.25)',
+      backgroundColor: 'rgba(255, 255, 255, 0.97)',
+      titleColor: '#0f172a',
+      bodyColor: '#475569',
+      borderColor: 'rgba(226, 232, 240, 0.95)',
       borderWidth: 1,
     },
   },
   scales: {
     x: {
-      ticks: { color: '#94a3b8', maxRotation: xRotation, minRotation: xRotation },
-      grid: { color: 'rgba(148, 163, 184, 0.12)' },
+      ticks: { color: '#64748b', maxRotation: xRotation, minRotation: xRotation },
+      grid: { color: 'rgba(15, 23, 42, 0.06)' },
     },
     y: {
-      ticks: { color: '#94a3b8' },
-      grid: { color: 'rgba(148, 163, 184, 0.12)' },
+      ticks: { color: '#64748b' },
+      grid: { color: 'rgba(15, 23, 42, 0.06)' },
     },
   },
 })
@@ -111,7 +111,7 @@ function buildSingleLine(el, labels, data, datasetLabel, title, borderColor, xRo
         title: {
           display: true,
           text: title,
-          color: '#e2e8f0',
+          color: '#0f172a',
           font: { size: 13, weight: '600' },
         },
       },
@@ -198,7 +198,7 @@ const redraw = () => {
         title: {
           display: true,
           text: `ROE · PBR 추이 ${suffix.value}`,
-          color: '#e2e8f0',
+          color: '#0f172a',
           font: { size: 13, weight: '600' },
         },
       },
@@ -207,14 +207,14 @@ const redraw = () => {
         y: {
           type: 'linear',
           position: 'left',
-          ticks: { color: '#94a3b8' },
-          grid: { color: 'rgba(148, 163, 184, 0.12)' },
+          ticks: { color: '#64748b' },
+          grid: { color: 'rgba(15, 23, 42, 0.06)' },
           title: { display: true, text: 'ROE (%)', color: '#64748b', font: { size: 10 } },
         },
         y1: {
           type: 'linear',
           position: 'right',
-          ticks: { color: '#94a3b8' },
+          ticks: { color: '#64748b' },
           grid: { drawOnChartArea: false },
           title: { display: true, text: 'PBR (배)', color: '#64748b', font: { size: 10 } },
         },
@@ -241,7 +241,7 @@ onBeforeUnmount(() => {
 </script>
 
 <template>
-  <section v-if="hasEnough" class="charts-card card card--glass">
+  <section v-if="hasEnough" class="charts-card">
     <div class="charts-grid charts-grid--triple">
       <div class="chart-box">
         <canvas ref="revEl" />
@@ -257,7 +257,7 @@ onBeforeUnmount(() => {
       <canvas ref="ratioEl" />
     </div>
   </section>
-  <section v-else-if="series.length" class="charts-card card card--glass charts-card--hint">
+  <section v-else-if="series.length" class="charts-card charts-card--hint">
     <p v-if="viewMode === 'annual'" class="charts-hint">
       연간 그래프는 사업보고(11011)가 2개 연도 이상일 때 표시됩니다.
     </p>
@@ -271,6 +271,10 @@ onBeforeUnmount(() => {
 .charts-card {
   padding: 1rem 1.25rem 1.25rem;
   margin-bottom: 1.25rem;
+  background: #fff;
+  border: 1px solid #e2e8f0;
+  border-radius: 0.75rem;
+  box-shadow: 0 1px 3px rgba(15, 23, 42, 0.06);
 }
 
 .charts-card--hint {
@@ -280,7 +284,7 @@ onBeforeUnmount(() => {
 .charts-hint {
   margin: 0;
   font-size: 0.875rem;
-  color: #94a3b8;
+  color: #64748b;
 }
 
 .charts-grid {

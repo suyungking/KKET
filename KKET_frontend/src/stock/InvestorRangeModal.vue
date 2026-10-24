@@ -42,6 +42,16 @@ const compareYmd = (a, b) => {
   return a < b ? -1 : a > b ? 1 : 0
 }
 
+/** 로컬 기준 오늘 YYYY-MM-DD — 미래 일자 선택 불가 */
+const todayYmd = computed(() => toYmd(new Date()))
+
+const isAfterToday = (ymd) => ymd && compareYmd(ymd, todayYmd.value) > 0
+
+const capToToday = (ymd) => {
+  if (!ymd) return ymd
+  return isAfterToday(ymd) ? todayYmd.value : ymd
+}
+
 const tab = ref('custom')
 const calendarYear = ref(new Date().getFullYear())
 const calendarMonth = ref(new Date().getMonth() + 1)
@@ -126,8 +136,9 @@ const syncCalendarToEnd = () => {
 }
 
 const applyQuick = (key) => {
-  const base = props.latestDate
-  if (!base) return
+  const raw = props.latestDate
+  if (!raw) return
+  const base = capToToday(raw)
   tab.value = key
   if (key === 'day') {
     rangeStart.value = base
@@ -144,6 +155,7 @@ const applyQuick = (key) => {
 }
 
 const onDayClick = (ymd) => {
+  if (isAfterToday(ymd)) return
   tab.value = 'custom'
   if (pickPhase.value === 0) {
     rangeStart.value = ymd
@@ -173,11 +185,15 @@ const close = () => {
 }
 
 const confirm = () => {
-  const a = rangeStart.value
-  const b = rangeEnd.value
+  const max = todayYmd.value
+  let a = capToToday(rangeStart.value)
+  let b = capToToday(rangeEnd.value)
   if (!a || !b) return
-  const lo = compareYmd(a, b) <= 0 ? a : b
-  const hi = compareYmd(a, b) <= 0 ? b : a
+  let lo = compareYmd(a, b) <= 0 ? a : b
+  let hi = compareYmd(a, b) <= 0 ? b : a
+  if (compareYmd(lo, max) > 0) lo = max
+  if (compareYmd(hi, max) > 0) hi = max
+  if (compareYmd(lo, hi) > 0) hi = lo
   emit('confirm', { startDate: lo, endDate: hi })
   emit('update:modelValue', false)
 }
@@ -186,8 +202,9 @@ watch(
   () => props.modelValue,
   (open) => {
     if (!open) return
-    const base = props.latestDate
-    if (!base) return
+    const raw = props.latestDate
+    if (!raw) return
+    const base = capToToday(raw)
     rangeEnd.value = base
     rangeStart.value = addMonths(base, -1)
     tab.value = 'custom'
@@ -223,6 +240,19 @@ const monthShift = (dm) => {
   calendarMonth.value = m
   calendarYear.value = y
 }
+
+const canGoNextCalendarMonth = computed(() => {
+  const cy = calendarYear.value
+  const cm = calendarMonth.value
+  const t = todayYmd.value
+  const ty = Number(t.slice(0, 4))
+  const tm = Number(t.slice(5, 7))
+  if (cy < ty) return true
+  if (cy > ty) return false
+  return cm < tm
+})
+
+const canGoNextCalendarYear = computed(() => calendarYear.value < Number(todayYmd.value.slice(0, 4)))
 </script>
 
 <template>
@@ -279,11 +309,27 @@ const monthShift = (dm) => {
         <div class="irm-range-box">{{ rangeDisplay }}</div>
 
         <div class="irm-cal-head">
-          <button type="button" class="irm-nav" aria-label="이전 해" @click="yearShift(-1)">≪</button>
-          <button type="button" class="irm-nav" aria-label="다음 해" @click="yearShift(1)">≫</button>
+          <button type="button" class="irm-nav" aria-label="이전 해" @click="yearShift(-1)">&lt;&lt;</button>
+          <button type="button" class="irm-nav" aria-label="이전 달" @click="monthShift(-1)">&lt;</button>
           <span class="irm-cal-title">{{ monthTitle }}</span>
-          <button type="button" class="irm-nav" aria-label="이전 달" @click="monthShift(-1)">‹</button>
-          <button type="button" class="irm-nav" aria-label="다음 달" @click="monthShift(1)">›</button>
+          <button
+            type="button"
+            class="irm-nav"
+            aria-label="다음 달"
+            :disabled="!canGoNextCalendarMonth"
+            @click="monthShift(1)"
+          >
+            &gt;
+          </button>
+          <button
+            type="button"
+            class="irm-nav"
+            aria-label="다음 해"
+            :disabled="!canGoNextCalendarYear"
+            @click="yearShift(1)"
+          >
+            &gt;&gt;
+          </button>
         </div>
 
         <div class="irm-weekdays">
@@ -298,11 +344,13 @@ const monthShift = (dm) => {
             class="irm-cell"
             :class="[
               { 'irm-cell--muted': !c.inMonth },
-              { 'irm-cell--in-range': isInRange(c.ymd) },
-              { 'irm-cell--from': isRangeStart(c.ymd) },
-              { 'irm-cell--to': isRangeEnd(c.ymd) },
+              { 'irm-cell--future': isAfterToday(c.ymd) },
+              { 'irm-cell--in-range': isInRange(c.ymd) && !isAfterToday(c.ymd) },
+              { 'irm-cell--from': isRangeStart(c.ymd) && !isAfterToday(c.ymd) },
+              { 'irm-cell--to': isRangeEnd(c.ymd) && !isAfterToday(c.ymd) },
               cellWeekendClass(c.ymd),
             ]"
+            :disabled="isAfterToday(c.ymd)"
             @click="onDayClick(c.ymd)"
           >
             {{ c.day }}
@@ -334,17 +382,17 @@ const monthShift = (dm) => {
   align-items: center;
   justify-content: center;
   padding: 1rem;
-  background: rgba(15, 23, 42, 0.72);
-  backdrop-filter: blur(6px);
+  background: rgba(15, 23, 42, 0.35);
+  backdrop-filter: blur(4px);
 }
 
 .irm-panel {
   width: 100%;
   max-width: 380px;
   border-radius: 0.75rem;
-  border: 1px solid rgba(148, 163, 184, 0.25);
-  background: linear-gradient(165deg, #1e293b 0%, #0f172a 100%);
-  box-shadow: 0 24px 48px rgba(0, 0, 0, 0.45);
+  border: 1px solid #e2e8f0;
+  background: #fff;
+  box-shadow: 0 20px 40px rgba(15, 23, 42, 0.12);
   padding: 0 0 1rem;
 }
 
@@ -353,33 +401,42 @@ const monthShift = (dm) => {
   align-items: center;
   justify-content: center;
   position: relative;
-  padding: 1rem 2.5rem 0.75rem;
+  padding: 0.75rem 2.75rem;
+  min-height: 2.75rem;
+  box-sizing: border-box;
 }
 
 .irm-title {
   margin: 0;
   font-size: 1.05rem;
   font-weight: 700;
-  color: #f8fafc;
+  color: #0f172a;
+  line-height: 1.3;
 }
 
 .irm-close {
   position: absolute;
-  right: 0.65rem;
-  top: 0.55rem;
+  right: 0.5rem;
+  top: 50%;
+  transform: translateY(-50%);
+  display: flex;
+  align-items: center;
+  justify-content: center;
   width: 2.25rem;
   height: 2.25rem;
+  padding: 0;
   border: none;
   border-radius: 0.35rem;
   background: transparent;
-  color: #e2e8f0;
-  font-size: 1.5rem;
-  line-height: 1;
+  color: #64748b;
+  font-size: 1.375rem;
+  line-height: 0;
   cursor: pointer;
 }
 
 .irm-close:hover {
-  background: rgba(148, 163, 184, 0.15);
+  background: #f1f5f9;
+  color: #0f172a;
 }
 
 .irm-tabs {
@@ -393,62 +450,69 @@ const monthShift = (dm) => {
   padding: 0.5rem 0.25rem;
   font-size: 0.78rem;
   font-weight: 600;
-  color: #e2e8f0;
-  background: rgba(15, 23, 42, 0.55);
-  border: 1px solid rgba(148, 163, 184, 0.2);
+  color: #334155;
+  background: #f8fafc;
+  border: 1px solid #e2e8f0;
   border-radius: 0.35rem;
   cursor: pointer;
 }
 
 .irm-tab--active {
-  border-color: #facc15 !important;
-  color: #facc15 !important;
-  box-shadow: 0 0 0 1px rgba(250, 204, 21, 0.35);
+  border-color: #2563eb !important;
+  color: #1d4ed8 !important;
+  background: #eff6ff !important;
+  box-shadow: 0 0 0 1px rgba(37, 99, 235, 0.25);
 }
 
 .irm-range-box {
   margin: 0 1rem 0.85rem;
   padding: 0.65rem 0.85rem;
   border-radius: 0.4rem;
-  background: rgba(15, 23, 42, 0.65);
-  border: 1px solid rgba(148, 163, 184, 0.18);
+  background: #f8fafc;
+  border: 1px solid #e2e8f0;
   font-size: 0.875rem;
   font-weight: 600;
-  color: #f1f5f9;
+  color: #0f172a;
   text-align: center;
 }
 
 .irm-cal-head {
-  display: flex;
+  display: grid;
+  grid-template-columns: auto auto 1fr auto auto;
   align-items: center;
-  justify-content: center;
-  gap: 0.35rem;
-  flex-wrap: wrap;
+  gap: 0.35rem 0.4rem;
   padding: 0 0.75rem 0.5rem;
 }
 
 .irm-cal-title {
-  flex: 1;
-  min-width: 6.5rem;
+  min-width: 0;
   text-align: center;
   font-size: 0.9375rem;
   font-weight: 700;
-  color: #f8fafc;
+  color: #0f172a;
 }
 
 .irm-nav {
-  padding: 0.25rem 0.45rem;
-  font-size: 0.85rem;
-  color: #cbd5e1;
-  background: rgba(30, 41, 59, 0.8);
-  border: 1px solid rgba(148, 163, 184, 0.2);
+  min-width: 2rem;
+  padding: 0.25rem 0.35rem;
+  font-size: 0.8rem;
+  font-weight: 700;
+  color: #475569;
+  background: #fff;
+  border: 1px solid #e2e8f0;
   border-radius: 0.3rem;
   cursor: pointer;
 }
 
-.irm-nav:hover {
-  border-color: rgba(250, 204, 21, 0.4);
-  color: #facc15;
+.irm-nav:hover:not(:disabled) {
+  border-color: #93c5fd;
+  color: #1d4ed8;
+}
+
+.irm-nav:disabled {
+  opacity: 0.38;
+  cursor: not-allowed;
+  color: #94a3b8;
 }
 
 .irm-weekdays {
@@ -467,7 +531,7 @@ const monthShift = (dm) => {
 }
 
 .irm-wd:last-child {
-  color: #60a5fa;
+  color: #2563eb;
 }
 
 .irm-grid {
@@ -484,8 +548,8 @@ const monthShift = (dm) => {
   border-radius: 0.3rem;
   font-size: 0.78rem;
   font-weight: 600;
-  color: #e2e8f0;
-  background: rgba(30, 41, 59, 0.35);
+  color: #334155;
+  background: #f8fafc;
   cursor: pointer;
   position: relative;
 }
@@ -494,26 +558,34 @@ const monthShift = (dm) => {
   opacity: 0.38;
 }
 
-.irm-cell.is-sun:not(.irm-cell--muted) {
+.irm-cell:disabled,
+.irm-cell--future {
+  opacity: 0.32;
+  cursor: not-allowed;
+  background: #f1f5f9;
+  color: #94a3b8;
+}
+
+.irm-cell.is-sun:not(.irm-cell--muted):not(:disabled) {
   color: #f87171;
 }
 
-.irm-cell.is-sat:not(.irm-cell--muted) {
-  color: #60a5fa;
+.irm-cell.is-sat:not(.irm-cell--muted):not(:disabled) {
+  color: #2563eb;
 }
 
 .irm-cell--in-range {
-  background: rgba(250, 204, 21, 0.22);
+  background: #dbeafe;
 }
 
 .irm-cell--from,
 .irm-cell--to {
-  box-shadow: inset 0 0 0 2px #facc15;
-  color: #facc15;
+  box-shadow: inset 0 0 0 2px #2563eb;
+  color: #1d4ed8;
 }
 
 .irm-cell:hover:not(:disabled) {
-  background: rgba(250, 204, 21, 0.12);
+  background: #eff6ff;
 }
 
 .irm-actions {
@@ -533,19 +605,20 @@ const monthShift = (dm) => {
 }
 
 .irm-btn--ghost {
-  background: rgba(51, 65, 85, 0.65);
-  border-color: rgba(148, 163, 184, 0.25);
-  color: #e2e8f0;
+  background: #fff;
+  border-color: #e2e8f0;
+  color: #475569;
 }
 
 .irm-btn--ghost:hover {
-  background: rgba(71, 85, 105, 0.85);
+  background: #f8fafc;
+  border-color: #cbd5e1;
 }
 
 .irm-btn--primary {
-  background: #facc15;
-  color: #0f172a;
-  border-color: #eab308;
+  background: #2563eb;
+  color: #fff;
+  border-color: #1d4ed8;
 }
 
 .irm-btn--primary:hover {

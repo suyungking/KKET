@@ -6,7 +6,10 @@ import java.util.Map;
 
 import org.apache.ibatis.annotations.Mapper;
 
+import org.apache.ibatis.annotations.Param;
+
 import com.kket.stock.DTO.MarketInvestorFlowRowDTO;
+import com.kket.stock.DTO.PensionTopBuyDTO;
 import com.kket.stock.DTO.StockDTO;
 import com.kket.stock.DTO.StockDailyDetailDTO;
 
@@ -24,5 +27,7 @@ public interface StockDAO {
 
     LocalDate selectGlobalLatestTradeDate();
 
-    List<MarketInvestorFlowRowDTO> selectMarketInvestorFlow(LocalDate tradeDate);
+    List<MarketInvestorFlowRowDTO> selectMarketInvestorFlow(@Param("tradeDate") LocalDate tradeDate);
+
+    List<PensionTopBuyDTO> selectPensionTopBuys(@Param("tradeDate") LocalDate tradeDate, @Param("limit") int limit);
 }

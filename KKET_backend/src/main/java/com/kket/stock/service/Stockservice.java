@@ -12,6 +12,8 @@ import com.kket.page.PageResponseVO;
 import com.kket.stock.DAO.StockDAO;
 import com.kket.stock.DTO.MarketInvestorFlowResponseDTO;
 import com.kket.stock.DTO.MarketInvestorFlowRowDTO;
+import com.kket.stock.DTO.PensionTopBuysResponseDTO;
+import com.kket.stock.DTO.PensionTopBuyDTO;
 import com.kket.stock.DTO.StockDailyResponseDTO;
 import com.kket.stock.DTO.StockDTO;
 
@@ -93,6 +95,21 @@ public class Stockservice {
         }
         List<MarketInvestorFlowRowDTO> rows = stockDAO.selectMarketInvestorFlow(date);
         out.setRows(rows != null ? rows : Collections.emptyList());
+        return out;
+    }
+
+    /** 투자자유형 연기금등 기준, 해당 일자 순매수 상위 종목 */
+    public PensionTopBuysResponseDTO getPensionTopBuys(LocalDate tradeDate, int limit) {
+        LocalDate date = tradeDate != null ? tradeDate : stockDAO.selectGlobalLatestTradeDate();
+        int cap = Math.min(Math.max(limit, 1), 50);
+        PensionTopBuysResponseDTO out = new PensionTopBuysResponseDTO();
+        out.setTradeDate(date);
+        if (date == null) {
+            out.setList(Collections.emptyList());
+            return out;
+        }
+        List<PensionTopBuyDTO> list = stockDAO.selectPensionTopBuys(date, cap);
+        out.setList(list != null ? list : Collections.emptyList());
         return out;
     }
 }
