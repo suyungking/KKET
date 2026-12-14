@@ -195,9 +195,9 @@ watch(
   <section class="sd-page">
     <div class="sd-inner">
       <header class="sd-hero">
-        <h1 class="sd-title">일별 수급 종목</h1>
+        <h1 class="sd-title">수급 분석</h1>
         <p class="sd-sub">
-          종목을 선택하면 기간별 수급 지표를 조회할 수 있습니다.
+          외국인과 연기금이 사는 종목을 확인해 보세요.
         </p>
 
         <div class="sd-search-shell" role="search">

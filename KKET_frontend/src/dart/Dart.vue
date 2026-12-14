@@ -333,9 +333,9 @@ watch(
   <section class="sd-page">
     <div class="sd-inner">
       <header class="sd-hero">
-        <h1 class="sd-title">DART 재무 종목</h1>
+        <h1 class="sd-title">재무 분석</h1>
         <p class="sd-sub">
-          재무 지표와 조건 스크리너를 활용해 원하는 종목을 찾아보세요.
+          재무 지표로 원하는 종목을 찾아보세요.
         </p>
 
         <div class="sd-search-row">

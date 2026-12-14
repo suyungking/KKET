@@ -101,7 +101,7 @@ onMounted(() => {
           <article class="home-card home-card--top5">
             <div class="home-card__head">
               <h2 id="home-value-title" class="home-card__title">거래대금 상위</h2>
-              <p class="home-card__meta">기준일 {{ valueTopDate }} · 거래대금이 수집된 종목만 표시</p>
+              <p class="home-card__meta">기준일 {{ valueTopDate }}</p>
             </div>
             <p v-if="valueTopError" class="home-card__warn">{{ valueTopError }}</p>
             <p v-else-if="valueTopLoading" class="home-card__muted">불러오는 중…</p>
@@ -142,7 +142,7 @@ onMounted(() => {
             <div class="home-card__head home-card__head--row">
               <div>
                 <h2 id="home-top5-title" class="home-card__title">연기금 매수 종목 TOP 5</h2>
-                <p class="home-card__meta">투자자 <strong>연기금등</strong> · 순매수 상위 · 기준일 {{ formatPensionDate }}</p>
+                <p class="home-card__meta">기준일 {{ formatPensionDate }}</p>
               </div>
             </div>
             <p v-if="top5Error" class="home-card__warn">{{ top5Error }}</p>
@@ -175,7 +175,7 @@ onMounted(() => {
                   <td class="home-top5-td">
                     <span class="home-top5-market">{{ formatMarketBadge(row.market) }}</span>
                   </td>
-                  <td class="home-top5-td home-top5-td--num">{{ Number(row.netBuyQty || 0).toLocaleString('ko-KR') }}</td>
+                  <td class="home-top5-td home-top5-td--num" :class="signClass(row.netBuyQty)">{{ Number(row.netBuyQty || 0).toLocaleString('ko-KR') }}</td>
                 </tr>
               </tbody>
             </table>

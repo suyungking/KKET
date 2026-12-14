@@ -1,5 +1,17 @@
 <script setup>
-import { RouterLink, RouterView } from 'vue-router'
+import { RouterLink, RouterView, useRoute } from 'vue-router'
+
+const MENU = [
+  { to: '/', label: '홈' },
+  { to: '/dart', label: '재무' },
+  { to: '/stock', label: '수급' },
+  { to: '/compare', label: '비교' },
+]
+
+const route = useRoute()
+
+/** 상세 화면(/stock/005930 등)에서도 속한 메뉴를 표시 */
+const isHere = (to) => (to === '/' ? route.path === '/' : route.path === to || route.path.startsWith(`${to}/`))
 </script>
 
 <template>
@@ -7,10 +19,16 @@ import { RouterLink, RouterView } from 'vue-router'
     <header class="app-header">
       <RouterLink to="/" class="app-header__brand">kket</RouterLink>
       <nav class="app-header__nav" aria-label="메인 메뉴">
-        <RouterLink class="app-nav-link" to="/" exact-active-class="app-nav-link--active">홈</RouterLink>
-        <RouterLink class="app-nav-link" to="/dart" active-class="app-nav-link--active">재무</RouterLink>
-        <RouterLink class="app-nav-link" to="/stock" active-class="app-nav-link--active">수급 현황</RouterLink>
-        <RouterLink class="app-nav-link" to="/compare" active-class="app-nav-link--active">비교</RouterLink>
+        <RouterLink
+          v-for="m in MENU"
+          :key="m.to"
+          class="app-nav-link"
+          :class="{ 'app-nav-link--active': isHere(m.to) }"
+          :aria-current="isHere(m.to) ? 'page' : undefined"
+          :to="m.to"
+        >
+          {{ m.label }}
+        </RouterLink>
       </nav>
     </header>
     <div class="app-main">
@@ -60,10 +78,14 @@ import { RouterLink, RouterView } from 'vue-router'
 
 .app-header__nav {
   display: flex;
+  align-self: stretch;
   gap: 1.5rem;
 }
 
 .app-nav-link {
+  position: relative;
+  display: flex;
+  align-items: center;
   font-size: 0.9375rem;
   font-weight: 600;
   color: #9a9aa3;
@@ -72,6 +94,18 @@ import { RouterLink, RouterView } from 'vue-router'
 .app-nav-link:hover,
 .app-nav-link--active {
   color: #f4f4f5;
+}
+
+/* 지금 머무는 메뉴: 머리줄 아래에 붙는 흰 밑줄 */
+.app-nav-link--active::after {
+  content: '';
+  position: absolute;
+  right: 0;
+  bottom: -1px;
+  left: 0;
+  height: 2px;
+  border-radius: 2px 2px 0 0;
+  background: #f4f4f5;
 }
 
 .app-main {
