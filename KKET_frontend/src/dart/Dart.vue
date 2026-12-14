@@ -3,6 +3,21 @@ import axios from 'axios'
 import { computed, ref, watch } from 'vue'
 import { useRoute, useRouter } from 'vue-router'
 import DartCondition from './DartCondition.vue'
+import SearchSuggest from '../common/SearchSuggest.vue'
+import {
+  formatCap,
+  formatChange,
+  formatWon,
+  signClass,
+} from '../common/marketFormat.js'
+import {
+  MAX_COMPARE,
+  clearCompare,
+  compareList,
+  isCompared,
+  removeCompare,
+  toggleCompare,
+} from '../compare/compareStore.js'
 
 /** 목록 API 쿼리와 동일한 조건 키 — URL에 붙여 상세→목록 복귀 시 상태 유지 */
 const CONDITION_PARAM_KEYS = [
@@ -119,7 +134,16 @@ const fetchCompanies = async (page = 1) => {
   error.value = ''
   try {
     const query = buildCompaniesParams(page)
-    const res = await axios.get(`/api/dart/companies?${query}`)
+    const res = appliedCondition.value
+      ? await axios.get(`/api/dart/companies?${query}`)
+      : await axios.get('/api/dart/market-list', {
+          params: {
+            type: 'fin',
+            page,
+            size: PAGE_SIZE,
+            searchValue: searchValue.value,
+          },
+        })
     if (seq !== requestSeq) return
     companies.value = res.data.list || []
     pages.value = {
@@ -140,7 +164,14 @@ const fetchCompanies = async (page = 1) => {
   }
 }
 
+const suggest = ref(null)
+
+const onSearchEnter = () => {
+  if (!suggest.value?.tookEnter()) doSearch()
+}
+
 const doSearch = () => {
+  suggest.value?.close()
   router.replace({
     path: '/dart',
     query: buildListQuery({
@@ -212,7 +243,7 @@ const supplyColumns = computed(() =>
   SUPPLY_COLUMNS.filter((c) => c.sortable || selectedInvestors.value.includes(c.key))
 )
 
-const columnCount = computed(() => (hasCondition.value ? 4 + supplyColumns.value.length : 4))
+const columnCount = computed(() => (hasCondition.value ? 5 + supplyColumns.value.length : 8))
 
 const supplyBaseDate = computed(() => companies.value[0]?.supplyBaseDate ?? '')
 
@@ -239,6 +270,19 @@ const formatAmount = (v) => {
 }
 
 const amountClass = (v) => (v > 0 ? 'sd-up' : v < 0 ? 'sd-down' : '')
+
+const LIST_COLUMNS = [
+  { key: 'close', label: '종가' },
+  { key: 'changeRate', label: '등락' },
+  { key: 'marketCap', label: '시가총액' },
+]
+const RATIO_COLUMNS = [
+  { key: 'per', label: 'PER' },
+  { key: 'pbr', label: 'PBR' },
+  { key: 'roe', label: 'ROE(%)' },
+]
+
+const listBaseDate = computed(() => companies.value[0]?.baseDate ?? '')
 
 const openCondition = () => {
   showConditionModal.value = true
@@ -313,9 +357,14 @@ watch(
               class="sd-search-input"
               placeholder="종목명 또는 코드를 입력해 보세요"
               aria-label="종목 검색"
-              @keyup.enter="doSearch"
+              autocomplete="off"
+              @input="suggest.onInput($event.target.value)"
+              @keydown="suggest.onKeydown($event)"
+              @keyup.enter="onSearchEnter"
+              @blur="suggest.close()"
             />
             <button type="button" class="sd-search-btn" @click="doSearch">검색</button>
+            <SearchSuggest ref="suggest" url="/api/dart/companies" @pick="moveDetail" />
           </div>
           <div class="sd-hero-actions">
             <button type="button" class="sd-secondary-btn" @click="openCondition">조건</button>
@@ -344,6 +393,9 @@ watch(
           <span v-if="hasCondition && supplyBaseDate" class="sd-basis">
             수급 기준일 {{ supplyBaseDate }} · 최근 {{ appliedCondition.supplyDays || 20 }}거래일 · 금액은 추정치
           </span>
+          <span v-if="!hasCondition && listBaseDate" class="sd-basis">
+            기준일 {{ listBaseDate }} · 시가총액 순
+          </span>
           <span v-if="loading" class="sd-basis">조회 중… (최대 15초)</span>
           <span class="sd-toolbar-spacer" />
           <span v-if="pages.totalCount > 0" class="sd-stat">
@@ -356,13 +408,20 @@ watch(
         <p v-if="error" class="sd-error">{{ error }}</p>
 
         <div v-if="!error" class="sd-table-wrap" :class="{ 'sd-table-wrap--loading': loading && companies.length > 0 }">
-          <table class="sd-table" :class="{ 'sd-table--screen': hasCondition }">
+          <table class="sd-table sd-table--screen">
             <thead>
               <tr>
-                <th v-if="!hasCondition" class="sd-th sd-th--num">번호</th>
-                <th v-if="!hasCondition" class="sd-th">종목코드</th>
-                <th class="sd-th sd-th--name">{{ hasCondition ? '종목' : '종목명' }}</th>
-                <th v-if="!hasCondition" class="sd-th">시장</th>
+                <th class="sd-th sd-th--check">비교</th>
+                <th class="sd-th sd-th--name">종목</th>
+                <template v-if="!hasCondition">
+                  <th
+                    v-for="c in [...LIST_COLUMNS, ...RATIO_COLUMNS]"
+                    :key="c.key"
+                    class="sd-th sd-th--value"
+                  >
+                    {{ c.label }}
+                  </th>
+                </template>
                 <template v-if="hasCondition">
                   <th class="sd-th sd-th--value">PER</th>
                   <th class="sd-th sd-th--value">PBR</th>
@@ -397,23 +456,33 @@ watch(
                 :key="`${item.corpCode ?? ''}-${item.stockCode ?? ''}-${idx}`"
                 class="sd-tr"
               >
-                <td v-if="!hasCondition" class="sd-td sd-td--num">
-                  {{ pages.totalCount - ((pages.pageNo - 1) * PAGE_SIZE + idx) }}
-                </td>
-                <td v-if="!hasCondition" class="sd-td">
-                  <span class="sd-badge sd-badge--code">{{ paddedStockCode(item.stockCode) }}</span>
+                <td class="sd-td sd-td--check">
+                  <input
+                    type="checkbox"
+                    :checked="isCompared(item.stockCode)"
+                    :disabled="!isCompared(item.stockCode) && compareList.length >= MAX_COMPARE"
+                    :aria-label="`${item.stockName} 비교에 담기`"
+                    @change="toggleCompare(item)"
+                  />
                 </td>
                 <td class="sd-td sd-td--name">
                   <button type="button" class="sd-name-link" @click="moveDetail(item)">
                     {{ item.stockName }}
                   </button>
-                  <small v-if="hasCondition" class="sd-sub-info">
-                    {{ paddedStockCode(item.stockCode) }} · {{ formatMarketBadge(item.market) }}
+                  <small class="sd-sub-info">
+                    {{ paddedStockCode(item.stockCode) }}
                   </small>
                 </td>
-                <td v-if="!hasCondition" class="sd-td">
-                  <span class="sd-badge sd-badge--market">{{ formatMarketBadge(item.market) }}</span>
-                </td>
+                <template v-if="!hasCondition">
+                  <td class="sd-td sd-td--value">{{ formatWon(item.close) }}</td>
+                  <td class="sd-td sd-td--value">
+                    <span :class="signClass(item.changeRate)">{{ formatChange(item.changeRate) }}</span>
+                  </td>
+                  <td class="sd-td sd-td--value">{{ formatCap(item.marketCap) }}</td>
+                  <td class="sd-td sd-td--value">{{ formatRatio(item.per) }}</td>
+                  <td class="sd-td sd-td--value">{{ formatRatio(item.pbr) }}</td>
+                  <td class="sd-td sd-td--value">{{ formatRatio(item.roe) }}</td>
+                </template>
                 <template v-if="hasCondition">
                   <td class="sd-td sd-td--value">{{ formatRatio(item.per) }}</td>
                   <td class="sd-td sd-td--value">{{ formatRatio(item.pbr) }}</td>
@@ -436,6 +505,30 @@ watch(
               </tr>
             </tbody>
           </table>
+        </div>
+
+        <div v-if="compareList.length" class="sd-compare-bar">
+          <span class="sd-compare-bar__label">비교 {{ compareList.length }}/{{ MAX_COMPARE }}</span>
+          <button
+            v-for="s in compareList"
+            :key="s.stockCode"
+            type="button"
+            class="sd-compare-chip"
+            :aria-label="`${s.stockName} 빼기`"
+            @click="removeCompare(s.stockCode)"
+          >
+            {{ s.stockName }} ×
+          </button>
+          <span class="sd-toolbar-spacer" />
+          <button type="button" class="sd-compare-clear" @click="clearCompare">비우기</button>
+          <button
+            type="button"
+            class="sd-compare-go"
+            :disabled="compareList.length < 2"
+            @click="router.push({ name: 'compare' })"
+          >
+            {{ compareList.length < 2 ? '2개 이상 고르세요' : '비교하기' }}
+          </button>
         </div>
 
         <nav v-if="!error && pages.totalPage > 0" class="sd-pagination" aria-label="페이지 이동">
@@ -526,6 +619,7 @@ watch(
 }
 
 .sd-search-shell {
+  position: relative;
   display: flex;
   align-items: stretch;
   flex: 1 1 16rem;
@@ -535,7 +629,6 @@ watch(
   border-radius: 9999px;
   box-shadow: 0 4px 24px rgba(15, 23, 42, 0.06);
   border: 1px solid rgba(148, 163, 184, 0.25);
-  overflow: hidden;
   padding: 0.2rem 0.25rem 0.2rem 1rem;
   gap: 0.35rem;
 }
@@ -620,12 +713,71 @@ watch(
   background: #4a2226;
 }
 
+.sd-th--check,
+.sd-td--check {
+  width: 3.5rem;
+}
+
+.sd-td--check input {
+  width: 16px;
+  height: 16px;
+  accent-color: #2563eb;
+  cursor: pointer;
+}
+
+.sd-compare-bar {
+  position: sticky;
+  bottom: 0;
+  z-index: 10;
+  display: flex;
+  flex-wrap: wrap;
+  align-items: center;
+  gap: 0.5rem;
+  padding: 0.75rem 1.25rem;
+  background: #232328;
+  border-top: 1px solid #3f3f46;
+}
+
+.sd-compare-bar__label {
+  font-size: 0.8125rem;
+  font-weight: 700;
+  color: #f4f4f5;
+}
+
+.sd-compare-chip,
+.sd-compare-clear {
+  padding: 0.3rem 0.65rem;
+  border: 1px solid #3f3f46;
+  border-radius: 9999px;
+  background: #1b1b1f;
+  font-size: 0.75rem;
+  color: #d4d4d8;
+  cursor: pointer;
+}
+
+.sd-compare-go {
+  padding: 0.45rem 1rem;
+  border: 0;
+  border-radius: 8px;
+  background: #2563eb;
+  font-size: 0.8125rem;
+  font-weight: 700;
+  color: #fff;
+  cursor: pointer;
+}
+
+.sd-compare-go:disabled {
+  background: #34343b;
+  color: #9a9aa3;
+  cursor: default;
+}
+
 .sd-table-card {
   background: #1b1b1f;
   border-radius: 1rem;
   border: 1px solid rgba(148, 163, 184, 0.2);
   box-shadow: 0 8px 32px rgba(15, 23, 42, 0.06);
-  overflow: hidden;
+  overflow: clip;
 }
 
 .sd-table-toolbar {
@@ -800,7 +952,8 @@ watch(
 }
 
 .sd-sort--on {
-  color: #60a5fa;
+  color: #fff;
+  font-weight: 700;
 }
 
 .sd-up {

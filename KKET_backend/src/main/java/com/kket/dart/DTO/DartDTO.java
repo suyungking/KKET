@@ -13,6 +13,9 @@ public class DartDTO {
     private Double per;
     private Double pbr;
     private Double roe;
+    /** 발행주식수, PER·PBR 계산에 쓰인 종가 (종목 목록에서 기준일 가격으로 환산) */
+    private Long istcTotqy;
+    private Long priceClose;
 
     /** 수급 집계 기준일 */
     private String supplyBaseDate;

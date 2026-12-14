@@ -9,6 +9,8 @@ import org.apache.ibatis.annotations.Param;
 
 import com.kket.dart.DTO.CompanyDTO;
 import com.kket.dart.DTO.DartDTO;
+import com.kket.dart.DTO.MarketRowDTO;
+import com.kket.dart.DTO.PricePointDTO;
 import com.kket.dart.DTO.SupplySummaryDTO;
 
 
@@ -29,6 +31,13 @@ public interface DartDAO {
 
     List<SupplySummaryDTO> selectSupplySummary(@Param("baseDate") LocalDate baseDate,
             @Param("periodStart") LocalDate periodStart, @Param("streakStart") LocalDate streakStart);
+
+    List<MarketRowDTO> selectAllStocks();
+
+    List<PricePointDTO> selectPriceWindow(@Param("startDate") LocalDate startDate, @Param("endDate") LocalDate endDate);
+
+    List<SupplySummaryDTO> selectInvestorAmounts(@Param("startDate") LocalDate startDate,
+            @Param("endDate") LocalDate endDate);
 
     List<CompanyDTO> selectDetailsByCorpCode(String corpCode);
 }

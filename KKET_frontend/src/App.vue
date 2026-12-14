@@ -10,6 +10,7 @@ import { RouterLink, RouterView } from 'vue-router'
         <RouterLink class="app-nav-link" to="/" exact-active-class="app-nav-link--active">홈</RouterLink>
         <RouterLink class="app-nav-link" to="/dart" active-class="app-nav-link--active">재무</RouterLink>
         <RouterLink class="app-nav-link" to="/stock" active-class="app-nav-link--active">수급 현황</RouterLink>
+        <RouterLink class="app-nav-link" to="/compare" active-class="app-nav-link--active">비교</RouterLink>
       </nav>
     </header>
     <div class="app-main">

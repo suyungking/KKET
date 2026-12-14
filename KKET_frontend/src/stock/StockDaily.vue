@@ -2,6 +2,14 @@
 import axios from 'axios'
 import { computed, ref, watch } from 'vue'
 import { useRoute, useRouter } from 'vue-router'
+import SearchSuggest from '../common/SearchSuggest.vue'
+import Sparkline from '../common/Sparkline.vue'
+import {
+  formatCap,
+  formatChange,
+  formatWon,
+  signClass,
+} from '../common/marketFormat.js'
 
 const firstQueryString = (v) => {
   if (v == null) return ''
@@ -9,8 +17,13 @@ const firstQueryString = (v) => {
   return String(s ?? '').trim()
 }
 
+/** 순위 버튼에서 고른 정렬. 비어 있으면 시가총액 큰 순 */
+const listSort = ref('')
+const SUPPLY_SORTS = ['foreignAmt', 'pensionAmt']
+
 const buildStockListQuery = ({ page = 1, search = '' }) => {
   const q = {}
+  if (listSort.value) q.sort = listSort.value
   if (page > 1) q.page = String(page)
   const sv = String(search ?? '').trim()
   if (sv) q.searchValue = sv
@@ -38,21 +51,30 @@ const pages = ref({
 const parseStockListQuery = (raw) => {
   const page = Math.max(1, parseInt(firstQueryString(raw.page), 10) || 1)
   searchValue.value = firstQueryString(raw.searchValue)
+  const sort = firstQueryString(raw.sort)
+  listSort.value = SUPPLY_SORTS.includes(sort) ? sort : ''
   return page
 }
 
+/** 늦게 도착한 이전 응답이 최신 결과를 덮지 않도록 */
+let requestSeq = 0
+
 const fetchStocks = async (page = 1) => {
+  const seq = ++requestSeq
   loading.value = true
   error.value = ''
 
   try {
-    const { data } = await axios.get('/api/stock/daily/stocks', {
+    const { data } = await axios.get('/api/dart/market-list', {
       params: {
+        type: 'supply',
         page,
         size: PAGE_SIZE,
-        searchValue: searchValue.value
+        searchValue: searchValue.value,
+        sort: listSort.value
       }
     })
+    if (seq !== requestSeq) return
     stocks.value = data.list || []
     pages.value = {
       pageNo: data.pageNo,
@@ -64,14 +86,22 @@ const fetchStocks = async (page = 1) => {
       next: data.next
     }
   } catch (err) {
+    if (seq !== requestSeq) return
     error.value = err.message || '일별 수급 목록 조회 실패'
     stocks.value = []
   } finally {
-    loading.value = false
+    if (seq === requestSeq) loading.value = false
   }
 }
 
+const suggest = ref(null)
+
+const onSearchEnter = () => {
+  if (!suggest.value?.tookEnter()) doSearch()
+}
+
 const doSearch = () => {
+  suggest.value?.close()
   router.replace({
     path: '/stock',
     query: buildStockListQuery({
@@ -79,6 +109,41 @@ const doSearch = () => {
       search: searchValue.value
     })
   })
+}
+
+const PRESETS = [
+  { key: '', label: '시가총액 순' },
+  { key: 'foreignAmt', label: '외국인 순매수 상위' },
+  { key: 'pensionAmt', label: '연기금 순매수 상위' }
+]
+const COLUMNS = [
+  { key: 'close', label: '종가' },
+  { key: 'changeRate', label: '등락' },
+  { key: 'marketCap', label: '시가총액' },
+  { key: 'foreignAmt', label: '외국인(5일)' },
+  { key: 'pensionAmt', label: '연기금(5일)' }
+]
+
+const applySort = (key) => {
+  listSort.value = key
+  router.replace({
+    path: '/stock',
+    query: buildStockListQuery({ page: 1, search: searchValue.value })
+  })
+}
+
+/** 지금 정렬에 쓰인 열 */
+const sortedColumn = computed(() => listSort.value || 'marketCap')
+
+const baseDate = computed(() => stocks.value[0]?.baseDate ?? '')
+
+const formatAmount = (v) => {
+  if (v == null) return '—'
+  const eok = v / 1e8
+  const abs = Math.abs(eok)
+  const sign = v > 0 ? '+' : v < 0 ? '-' : ''
+  if (abs >= 10000) return `${sign}${(abs / 10000).toFixed(2)}조`
+  return `${sign}${abs.toLocaleString('ko-KR', { maximumFractionDigits: abs < 10 ? 1 : 0 })}억`
 }
 
 const movePage = (page) => {
@@ -110,15 +175,6 @@ const pageRange = computed(() => {
   }
   return range
 })
-
-const formatMarketBadge = (m) => {
-  if (m == null || String(m).trim() === '') return '—'
-  const u = String(m).trim().toUpperCase()
-  if (u === 'KOSPI') return '코스피'
-  if (u === 'KOSDAQ') return '코스닥'
-  if (u === 'KONEX') return '코넥스'
-  return String(m).trim()
-}
 
 const paddedStockCode = (code) => {
   if (code == null) return ''
@@ -165,14 +221,36 @@ watch(
             class="sd-search-input"
             placeholder="종목명 또는 코드를 입력해 보세요"
             aria-label="종목 검색"
-            @keyup.enter="doSearch"
+            autocomplete="off"
+            @input="suggest.onInput($event.target.value)"
+            @keydown="suggest.onKeydown($event)"
+            @keyup.enter="onSearchEnter"
+            @blur="suggest.close()"
           />
           <button type="button" class="sd-search-btn" @click="doSearch">검색</button>
+          <SearchSuggest ref="suggest" url="/api/stock/daily/stocks" @pick="moveDetail" />
         </div>
       </header>
 
+      <div class="sd-presets" role="group" aria-label="순위 보기">
+        <button
+          v-for="p in PRESETS"
+          :key="p.key"
+          type="button"
+          class="sd-preset"
+          :class="{ 'sd-preset--on': listSort === p.key }"
+          :aria-pressed="listSort === p.key"
+          @click="applySort(p.key)"
+        >
+          {{ p.label }}
+        </button>
+      </div>
+
       <div class="sd-table-card">
         <div v-if="pages.totalCount > 0" class="sd-table-toolbar">
+          <span class="sd-basis">
+            기준일 {{ baseDate || '—' }} · 순매수 금액은 추정치
+          </span>
           <span class="sd-stat">
             총 <strong>{{ pages.totalCount.toLocaleString('ko-KR') }}</strong>건
             <span class="sd-stat__sep">·</span>
@@ -186,38 +264,44 @@ watch(
           <table class="sd-table">
             <thead>
               <tr>
-                <th class="sd-th sd-th--num">번호</th>
-                <th class="sd-th">종목코드</th>
-                <th class="sd-th sd-th--name">종목명</th>
-                <th class="sd-th">시장</th>
+                <th class="sd-th sd-th--name">종목</th>
+                <th
+                  v-for="c in COLUMNS"
+                  :key="c.key"
+                  class="sd-th sd-th--value"
+                  :class="{ 'sd-th--sorted': sortedColumn === c.key }"
+                >
+                  {{ c.label }}
+                </th>
+                <th class="sd-th sd-th--value">주가 20일</th>
               </tr>
             </thead>
             <tbody>
               <tr v-if="loading && stocks.length === 0">
-                <td colspan="4" class="sd-td sd-td--info">데이터를 불러오는 중입니다.</td>
+                <td :colspan="COLUMNS.length + 2" class="sd-td sd-td--info">데이터를 불러오는 중입니다.</td>
               </tr>
-              <tr
-                v-for="(item, idx) in stocks"
-                :key="item.stockCode"
-                class="sd-tr"
-              >
-                <td class="sd-td sd-td--num">
-                  {{ pages.totalCount - ((pages.pageNo - 1) * PAGE_SIZE + idx) }}
-                </td>
-                <td class="sd-td">
-                  <span class="sd-badge sd-badge--code">{{ paddedStockCode(item.stockCode) }}</span>
-                </td>
+              <tr v-for="item in stocks" :key="item.stockCode" class="sd-tr">
                 <td class="sd-td sd-td--name">
                   <button type="button" class="sd-name-link" @click="moveDetail(item)">
                     {{ item.stockName }}
                   </button>
+                  <small class="sd-sub-info">{{ paddedStockCode(item.stockCode) }}</small>
                 </td>
-                <td class="sd-td">
-                  <span class="sd-badge sd-badge--market">{{ formatMarketBadge(item.market) }}</span>
+                <td class="sd-td sd-td--value">{{ formatWon(item.close) }}</td>
+                <td class="sd-td sd-td--value">
+                  <span :class="signClass(item.changeRate)">{{ formatChange(item.changeRate) }}</span>
                 </td>
+                <td class="sd-td sd-td--value">{{ formatCap(item.marketCap) }}</td>
+                <td class="sd-td sd-td--value">
+                  <span :class="signClass(item.foreignAmt)">{{ formatAmount(item.foreignAmt) }}</span>
+                </td>
+                <td class="sd-td sd-td--value">
+                  <span :class="signClass(item.pensionAmt)">{{ formatAmount(item.pensionAmt) }}</span>
+                </td>
+                <td class="sd-td sd-td--value"><Sparkline :values="item.spark" /></td>
               </tr>
               <tr v-if="stocks.length === 0 && !loading">
-                <td colspan="4" class="sd-td sd-td--empty">조회 가능한 종목이 없습니다.</td>
+                <td :colspan="COLUMNS.length + 2" class="sd-td sd-td--empty">조회 가능한 종목이 없습니다.</td>
               </tr>
             </tbody>
           </table>
@@ -301,6 +385,7 @@ watch(
 }
 
 .sd-search-shell {
+  position: relative;
   display: flex;
   align-items: stretch;
   max-width: 36rem;
@@ -309,7 +394,6 @@ watch(
   border-radius: 9999px;
   box-shadow: 0 4px 24px rgba(15, 23, 42, 0.06);
   border: 1px solid rgba(148, 163, 184, 0.25);
-  overflow: hidden;
   padding: 0.2rem 0.25rem 0.2rem 1rem;
   gap: 0.35rem;
 }
@@ -576,5 +660,80 @@ watch(
   outline: 2px solid #1e40af;
   outline-offset: 2px;
   color: #fff;
+}
+
+.sd-presets {
+  display: flex;
+  flex-wrap: wrap;
+  gap: 0.5rem;
+  margin-bottom: 0.85rem;
+}
+
+.sd-preset {
+  padding: 0.45rem 0.95rem;
+  border: 1px solid #3f3f46;
+  border-radius: 9999px;
+  background: #1b1b1f;
+  font-size: 0.8125rem;
+  color: #d4d4d8;
+  cursor: pointer;
+}
+
+.sd-preset:hover {
+  border-color: #71717a;
+}
+
+.sd-preset--on,
+.sd-preset--on:hover {
+  border-color: #f4f4f5;
+  background: #f4f4f5;
+  color: #18181b;
+  font-weight: 700;
+}
+
+.sd-th--value,
+.sd-td--value {
+  text-align: right;
+  white-space: nowrap;
+  font-variant-numeric: tabular-nums;
+}
+
+.sd-td--name,
+.sd-th--name {
+  text-align: left;
+  padding-left: 1.5rem;
+}
+
+.sd-td--name .sd-name-link {
+  font-weight: 700;
+}
+
+.sd-sub-info {
+  display: block;
+  margin-top: 0.15rem;
+  font-size: 0.75rem;
+  color: #9a9aa3;
+}
+
+.sd-up {
+  color: #f87171;
+}
+
+.sd-down {
+  color: #60a5fa;
+}
+
+.sd-basis {
+  font-size: 0.75rem;
+  color: #9a9aa3;
+}
+
+.sd-th.sd-th--value {
+  color: #9a9aa3;
+}
+
+.sd-th.sd-th--sorted {
+  color: #fff;
+  font-weight: 700;
 }
 </style>

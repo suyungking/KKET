@@ -48,7 +48,8 @@
       MySQL 8.0+ WITH 권장
     -->
     <select id="selectCompaniesWithCondition" resultType="com.kket.dart.DTO.DartDTO">
-        SELECT s.stock_code, s.stock_name, s.market, s.corp_code, ind.per, ind.pbr, ind.roe
+        SELECT s.stock_code, s.stock_name, s.market, s.corp_code, ind.per, ind.pbr, ind.roe,
+            ind.istc_totqy, ind.price_close
         FROM TB_STOCK s
         INNER JOIN (
             WITH stock_fs_pick AS (
@@ -121,6 +122,8 @@
             )
             SELECT
                 lh.stock_code,
+                lh.istc_totqy,
+                price.close_price AS price_close,
                 CASE WHEN lh.total_equity IS NOT NULL AND lh.total_equity &gt; 0
                     THEN pd.per_net_income * 100.0 / lh.total_equity ELSE NULL END AS roe,
                 CASE WHEN lh.total_equity IS NOT NULL AND lh.total_equity &gt; 0
@@ -336,6 +339,30 @@
         ) r
         LEFT JOIN TB_TRADE_PRICE p ON p.stock_code = r.stock_code AND p.trade_date = r.trade_date
         GROUP BY r.stock_code
+    </select>
+
+    <!-- 종목 목록 화면용 -->
+    <select id="selectAllStocks" resultType="com.kket.dart.DTO.MarketRowDTO">
+        SELECT stock_code, stock_name, market, corp_code FROM TB_STOCK ORDER BY stock_code
+    </select>
+
+    <select id="selectPriceWindow" resultType="com.kket.dart.DTO.PricePointDTO">
+        SELECT stock_code, trade_date, close_price
+        FROM TB_TRADE_PRICE
+        WHERE trade_date BETWEEN #{startDate} AND #{endDate}
+        ORDER BY stock_code, trade_date
+    </select>
+
+    <select id="selectInvestorAmounts" resultType="com.kket.dart.DTO.SupplySummaryDTO">
+        SELECT
+            d.stock_code,
+            SUM(CASE WHEN d.investor_type = '외국인' THEN d.net_buy_qty * p.close_price END) AS foreign_amt,
+            SUM(CASE WHEN d.investor_type = '연기금등' THEN d.net_buy_qty * p.close_price END) AS pension_amt
+        FROM TB_TRADE_DAILY d
+        INNER JOIN TB_TRADE_PRICE p ON p.stock_code = d.stock_code AND p.trade_date = d.trade_date
+        WHERE d.investor_type IN ('외국인', '연기금등')
+          AND d.trade_date BETWEEN #{startDate} AND #{endDate}
+        GROUP BY d.stock_code
     </select>
 
 </mapper>

@@ -10,8 +10,10 @@ import java.util.List;
 
 import com.kket.dart.DTO.CompanyDTO;
 import com.kket.dart.DTO.DartDTO;
+import com.kket.dart.DTO.MarketRowDTO;
 import com.kket.dart.DTO.SupplyCondition;
 import com.kket.dart.service.DartService;
+import com.kket.dart.service.MarketListService;
 import com.kket.page.PageResponseVO;
 
 import lombok.RequiredArgsConstructor;
@@ -21,6 +23,19 @@ import lombok.RequiredArgsConstructor;
 @RequiredArgsConstructor
 public class DartController {
     private final DartService dartService;
+    private final MarketListService marketListService;
+
+    @GetMapping("/market-list")
+    public ResponseEntity<PageResponseVO<MarketRowDTO>> marketList(
+        @RequestParam(name = "type", defaultValue = "fin") String type,
+        @RequestParam(name = "page", defaultValue = "1") int page,
+        @RequestParam(name = "size", defaultValue = "10") int size,
+        @RequestParam(name = "searchValue", defaultValue = "") String searchValue,
+        @RequestParam(name = "sort", defaultValue = "marketCap") String sort,
+        @RequestParam(name = "dir", defaultValue = "desc") String dir
+    ) {
+        return ResponseEntity.ok(marketListService.getList(type, page, size, searchValue, sort, dir));
+    }
 
     @GetMapping("/companies")
     public ResponseEntity<PageResponseVO<DartDTO>> companies(
