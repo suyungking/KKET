@@ -40,24 +40,26 @@
 
     <!--
       조건 스크리너: DartDetail.vue·financialMetrics.js 와 동일 개념
-      - OFS(별도) 행이 있으면 OFS만 사용, 없으면 해당 종목의 fs_div 전부 중 MAX(fs_div) 한 종류(보통 CFS)
+      - fs_div는 한 종류만 사용: 가장 최신 공시가 있는 쪽, 최신 시점이 같으면 OFS(별도)
       - 헤드라인: 최대 bsns_year + reprt 우선순위 11011>11014>11012>11013 (문자열 MAX 금지)
       - 성장률: 전년 동일 reprt_code (fs_div 우선 매칭은 스칼라 서브쿼리 ORDER BY)
-      - PER 분모: 11011 net_income_parent 우선, 없으면 11013+11012+11014 합(단독 분기 가정, 프론트와 동일)
+      - PER·ROE 순이익: 최근 4분기 합 (financialMetrics.js computeTtmNetIncome 과 동일)
       - PBR: 헤드라인 total_equity (지배지분 컬럼 생기면 동일 틀에서 교체)
       MySQL 8.0+ WITH 권장
     -->
     <select id="selectCompaniesWithCondition" resultType="com.kket.dart.DTO.DartDTO">
-        SELECT s.stock_code, s.stock_name, s.market, s.corp_code
+        SELECT s.stock_code, s.stock_name, s.market, s.corp_code, ind.per, ind.pbr, ind.roe
         FROM TB_STOCK s
         INNER JOIN (
             WITH stock_fs_pick AS (
-                SELECT
-                    stock_code,
-                    CASE WHEN SUM(CASE WHEN fs_div = 'OFS' THEN 1 ELSE 0 END) &gt; 0 THEN 'OFS' ELSE MAX(fs_div) END AS pick_fs
-                FROM TB_DART_SUMMARY
-                GROUP BY stock_code
-            ),
+     SELECT
+         stock_code,
+         CASE WHEN COALESCE(MAX(CASE WHEN fs_div = 'OFS' THEN CONCAT(bsns_year, CASE reprt_code WHEN '11011' THEN 4 WHEN '11014' THEN 3 WHEN '11012' THEN 2 WHEN '11013' THEN 1 ELSE 0 END) END), '')
+                >= COALESCE(MAX(CASE WHEN fs_div &lt;&gt; 'OFS' THEN CONCAT(bsns_year, CASE reprt_code WHEN '11011' THEN 4 WHEN '11014' THEN 3 WHEN '11012' THEN 2 WHEN '11013' THEN 1 ELSE 0 END) END), '')
+             THEN 'OFS' ELSE MAX(CASE WHEN fs_div &lt;&gt; 'OFS' THEN fs_div END) END AS pick_fs
+     FROM TB_DART_SUMMARY
+     GROUP BY stock_code
+ ),
             dart_f AS (
                 SELECT d.*
                 FROM TB_DART_SUMMARY d
@@ -83,29 +85,44 @@
                     AND (CASE df.reprt_code
                         WHEN '11011' THEN 1 WHEN '11014' THEN 2 WHEN '11012' THEN 3 WHEN '11013' THEN 4 ELSE 9 END) = br.best_rk
             ),
-            per_den AS (
+            <!-- 최근 4분기 합 = 전년 연간 + 올해 누적 분기 - 전년 같은 분기 (분기값은 3개월치) -->
+            ttm_rows AS (
                 SELECT
                     d.stock_code,
-                    d.bsns_year,
+                    m.myear AS bsns_year,
+                    CASE WHEN br.best_rk = 1 THEN 1 ELSE 2 * (5 - br.best_rk) + 1 END AS need_cnt,
+                    CASE WHEN d.bsns_year = m.myear OR d.reprt_code = '11011' THEN 1 ELSE -1 END AS sgn,
+                    d.net_income_parent,
+                    d.net_income_total
+                FROM dart_f d
+                INNER JOIN maxy m ON d.stock_code = m.stock_code
+                INNER JOIN best_repr br ON br.stock_code = m.stock_code AND br.bsns_year = m.myear
+                WHERE (br.best_rk = 1 AND d.bsns_year = m.myear AND d.reprt_code = '11011')
+                   OR (br.best_rk &gt; 1
+                        AND d.bsns_year = CAST(CAST(m.myear AS UNSIGNED) - 1 AS CHAR)
+                        AND d.reprt_code = '11011')
+                   OR (br.best_rk &gt; 1
+                        AND d.bsns_year IN (m.myear, CAST(CAST(m.myear AS UNSIGNED) - 1 AS CHAR))
+                        AND CASE d.reprt_code WHEN '11013' THEN 1 WHEN '11012' THEN 2 WHEN '11014' THEN 3 ELSE 9 END
+                            &lt;= 5 - br.best_rk)
+            ),
+            per_den AS (
+                <!-- 필요한 분기가 하나라도 없으면 NULL. 지배지분이 전부 있으면 지배지분, 아니면 전체 순이익 -->
+                SELECT
+                    stock_code,
+                    bsns_year,
                     CASE
-                        WHEN MAX(CASE WHEN d.reprt_code = '11011' THEN COALESCE(d.net_income_parent, d.net_income_total) END) IS NOT NULL
-                            THEN MAX(CASE WHEN d.reprt_code = '11011' THEN COALESCE(d.net_income_parent, d.net_income_total) END)
-                        WHEN MAX(CASE WHEN d.reprt_code = '11013' THEN COALESCE(d.net_income_parent, d.net_income_total) END) IS NOT NULL
-                            OR MAX(CASE WHEN d.reprt_code = '11012' THEN COALESCE(d.net_income_parent, d.net_income_total) END) IS NOT NULL
-                            OR MAX(CASE WHEN d.reprt_code = '11014' THEN COALESCE(d.net_income_parent, d.net_income_total) END) IS NOT NULL
-                            THEN COALESCE(MAX(CASE WHEN d.reprt_code = '11013' THEN COALESCE(d.net_income_parent, d.net_income_total) END), 0)
-                                + COALESCE(MAX(CASE WHEN d.reprt_code = '11012' THEN COALESCE(d.net_income_parent, d.net_income_total) END), 0)
-                                + COALESCE(MAX(CASE WHEN d.reprt_code = '11014' THEN COALESCE(d.net_income_parent, d.net_income_total) END), 0)
+                        WHEN COUNT(net_income_parent) = MAX(need_cnt) THEN SUM(sgn * net_income_parent)
+                        WHEN COUNT(net_income_total) = MAX(need_cnt) THEN SUM(sgn * net_income_total)
                         ELSE NULL
                     END AS per_net_income
-                FROM dart_f d
-                INNER JOIN maxy m ON d.stock_code = m.stock_code AND d.bsns_year = m.myear
-                GROUP BY d.stock_code, d.bsns_year
+                FROM ttm_rows
+                GROUP BY stock_code, bsns_year
             )
             SELECT
                 lh.stock_code,
                 CASE WHEN lh.total_equity IS NOT NULL AND lh.total_equity &gt; 0
-                    THEN COALESCE(lh.net_income_parent, lh.net_income_total) * 100.0 / lh.total_equity ELSE NULL END AS roe,
+                    THEN pd.per_net_income * 100.0 / lh.total_equity ELSE NULL END AS roe,
                 CASE WHEN lh.total_equity IS NOT NULL AND lh.total_equity &gt; 0
                     THEN lh.total_liabilities * 100.0 / lh.total_equity ELSE NULL END AS debt_ratio,
                 CASE
@@ -223,184 +240,6 @@
             <if test="netIncomeGrowthMax != null">AND ind.net_income_growth IS NOT NULL AND ind.net_income_growth &lt;= #{netIncomeGrowthMax}</if>
         </where>
         ORDER BY s.stock_code
-        LIMIT #{start}, #{size}
-    </select>
-
-    <select id="countCompaniesWithCondition" resultType="int">
-        SELECT COUNT(1)
-        FROM TB_STOCK s
-        INNER JOIN (
-            WITH stock_fs_pick AS (
-                SELECT
-                    stock_code,
-                    CASE WHEN SUM(CASE WHEN fs_div = 'OFS' THEN 1 ELSE 0 END) &gt; 0 THEN 'OFS' ELSE MAX(fs_div) END AS pick_fs
-                FROM TB_DART_SUMMARY
-                GROUP BY stock_code
-            ),
-            dart_f AS (
-                SELECT d.*
-                FROM TB_DART_SUMMARY d
-                INNER JOIN stock_fs_pick sfp ON d.stock_code = sfp.stock_code AND d.fs_div = sfp.pick_fs
-            ),
-            maxy AS (
-                SELECT stock_code, MAX(bsns_year) AS myear FROM dart_f GROUP BY stock_code
-            ),
-            best_repr AS (
-                SELECT
-                    stock_code,
-                    bsns_year,
-                    MIN(CASE reprt_code
-                        WHEN '11011' THEN 1 WHEN '11014' THEN 2 WHEN '11012' THEN 3 WHEN '11013' THEN 4 ELSE 9 END) AS best_rk
-                FROM dart_f
-                GROUP BY stock_code, bsns_year
-            ),
-            headline AS (
-                SELECT df.*
-                FROM dart_f df
-                INNER JOIN maxy m ON df.stock_code = m.stock_code AND df.bsns_year = m.myear
-                INNER JOIN best_repr br ON df.stock_code = br.stock_code AND df.bsns_year = br.bsns_year
-                    AND (CASE df.reprt_code
-                        WHEN '11011' THEN 1 WHEN '11014' THEN 2 WHEN '11012' THEN 3 WHEN '11013' THEN 4 ELSE 9 END) = br.best_rk
-            ),
-            per_den AS (
-                SELECT
-                    d.stock_code,
-                    d.bsns_year,
-                    CASE
-                        WHEN MAX(CASE WHEN d.reprt_code = '11011' THEN COALESCE(d.net_income_parent, d.net_income_total) END) IS NOT NULL
-                            THEN MAX(CASE WHEN d.reprt_code = '11011' THEN COALESCE(d.net_income_parent, d.net_income_total) END)
-                        WHEN MAX(CASE WHEN d.reprt_code = '11013' THEN COALESCE(d.net_income_parent, d.net_income_total) END) IS NOT NULL
-                            OR MAX(CASE WHEN d.reprt_code = '11012' THEN COALESCE(d.net_income_parent, d.net_income_total) END) IS NOT NULL
-                            OR MAX(CASE WHEN d.reprt_code = '11014' THEN COALESCE(d.net_income_parent, d.net_income_total) END) IS NOT NULL
-                            THEN COALESCE(MAX(CASE WHEN d.reprt_code = '11013' THEN COALESCE(d.net_income_parent, d.net_income_total) END), 0)
-                                + COALESCE(MAX(CASE WHEN d.reprt_code = '11012' THEN COALESCE(d.net_income_parent, d.net_income_total) END), 0)
-                                + COALESCE(MAX(CASE WHEN d.reprt_code = '11014' THEN COALESCE(d.net_income_parent, d.net_income_total) END), 0)
-                        ELSE NULL
-                    END AS per_net_income
-                FROM dart_f d
-                INNER JOIN maxy m ON d.stock_code = m.stock_code AND d.bsns_year = m.myear
-                GROUP BY d.stock_code, d.bsns_year
-            )
-            SELECT
-                lh.stock_code,
-                CASE WHEN lh.total_equity IS NOT NULL AND lh.total_equity &gt; 0
-                    THEN COALESCE(lh.net_income_parent, lh.net_income_total) * 100.0 / lh.total_equity ELSE NULL END AS roe,
-                CASE WHEN lh.total_equity IS NOT NULL AND lh.total_equity &gt; 0
-                    THEN lh.total_liabilities * 100.0 / lh.total_equity ELSE NULL END AS debt_ratio,
-                CASE
-                    WHEN (
-                        SELECT p.revenue FROM dart_f p
-                        WHERE p.stock_code = lh.stock_code
-                          AND p.bsns_year = CAST(CAST(lh.bsns_year AS UNSIGNED) - 1 AS CHAR)
-                          AND p.reprt_code = lh.reprt_code
-                        ORDER BY CASE WHEN p.fs_div &lt;=&gt; lh.fs_div THEN 0 ELSE 1 END
-                        LIMIT 1
-                    ) IS NOT NULL
-                    AND (
-                        SELECT p.revenue FROM dart_f p
-                        WHERE p.stock_code = lh.stock_code
-                          AND p.bsns_year = CAST(CAST(lh.bsns_year AS UNSIGNED) - 1 AS CHAR)
-                          AND p.reprt_code = lh.reprt_code
-                        ORDER BY CASE WHEN p.fs_div &lt;=&gt; lh.fs_div THEN 0 ELSE 1 END
-                        LIMIT 1
-                    ) &gt; 0
-                    THEN (lh.revenue - (
-                        SELECT p.revenue FROM dart_f p
-                        WHERE p.stock_code = lh.stock_code
-                          AND p.bsns_year = CAST(CAST(lh.bsns_year AS UNSIGNED) - 1 AS CHAR)
-                          AND p.reprt_code = lh.reprt_code
-                        ORDER BY CASE WHEN p.fs_div &lt;=&gt; lh.fs_div THEN 0 ELSE 1 END
-                        LIMIT 1
-                    )) * 100.0 / (
-                        SELECT p.revenue FROM dart_f p
-                        WHERE p.stock_code = lh.stock_code
-                          AND p.bsns_year = CAST(CAST(lh.bsns_year AS UNSIGNED) - 1 AS CHAR)
-                          AND p.reprt_code = lh.reprt_code
-                        ORDER BY CASE WHEN p.fs_div &lt;=&gt; lh.fs_div THEN 0 ELSE 1 END
-                        LIMIT 1
-                    )
-                    ELSE NULL
-                END AS revenue_growth,
-                CASE
-                    WHEN (
-                        SELECT COALESCE(p.net_income_parent, p.net_income_total) FROM dart_f p
-                        WHERE p.stock_code = lh.stock_code
-                          AND p.bsns_year = CAST(CAST(lh.bsns_year AS UNSIGNED) - 1 AS CHAR)
-                          AND p.reprt_code = lh.reprt_code
-                        ORDER BY CASE WHEN p.fs_div &lt;=&gt; lh.fs_div THEN 0 ELSE 1 END
-                        LIMIT 1
-                    ) IS NOT NULL
-                    AND (
-                        SELECT COALESCE(p.net_income_parent, p.net_income_total) FROM dart_f p
-                        WHERE p.stock_code = lh.stock_code
-                          AND p.bsns_year = CAST(CAST(lh.bsns_year AS UNSIGNED) - 1 AS CHAR)
-                          AND p.reprt_code = lh.reprt_code
-                        ORDER BY CASE WHEN p.fs_div &lt;=&gt; lh.fs_div THEN 0 ELSE 1 END
-                        LIMIT 1
-                    ) &lt;&gt; 0
-                    THEN (COALESCE(lh.net_income_parent, lh.net_income_total) - (
-                        SELECT COALESCE(p.net_income_parent, p.net_income_total) FROM dart_f p
-                        WHERE p.stock_code = lh.stock_code
-                          AND p.bsns_year = CAST(CAST(lh.bsns_year AS UNSIGNED) - 1 AS CHAR)
-                          AND p.reprt_code = lh.reprt_code
-                        ORDER BY CASE WHEN p.fs_div &lt;=&gt; lh.fs_div THEN 0 ELSE 1 END
-                        LIMIT 1
-                    )) * 100.0 / (
-                        SELECT COALESCE(p.net_income_parent, p.net_income_total) FROM dart_f p
-                        WHERE p.stock_code = lh.stock_code
-                          AND p.bsns_year = CAST(CAST(lh.bsns_year AS UNSIGNED) - 1 AS CHAR)
-                          AND p.reprt_code = lh.reprt_code
-                        ORDER BY CASE WHEN p.fs_div &lt;=&gt; lh.fs_div THEN 0 ELSE 1 END
-                        LIMIT 1
-                    )
-                    ELSE NULL
-                END AS net_income_growth,
-                CASE
-                    WHEN pd.per_net_income IS NOT NULL AND pd.per_net_income &lt;&gt; 0
-                        AND lh.istc_totqy IS NOT NULL AND lh.istc_totqy &gt; 0
-                        AND price.close_price IS NOT NULL
-                    THEN (price.close_price * lh.istc_totqy) / pd.per_net_income
-                    ELSE NULL
-                END AS per,
-                CASE
-                    WHEN lh.total_equity IS NOT NULL AND lh.total_equity &lt;&gt; 0
-                        AND lh.istc_totqy IS NOT NULL AND lh.istc_totqy &gt; 0
-                        AND price.close_price IS NOT NULL
-                    THEN (price.close_price * lh.istc_totqy) / lh.total_equity
-                    ELSE NULL
-                END AS pbr
-            FROM headline lh
-            INNER JOIN per_den pd ON lh.stock_code = pd.stock_code AND lh.bsns_year = pd.bsns_year
-            LEFT JOIN (
-                SELECT p.stock_code, p.close_price
-                FROM TB_TRADE_PRICE p
-                INNER JOIN (
-                    SELECT stock_code, MAX(trade_date) AS md
-                    FROM TB_TRADE_PRICE
-                    GROUP BY stock_code
-                ) m ON p.stock_code = m.stock_code AND p.trade_date = m.md
-            ) price ON lh.stock_code = price.stock_code
-        ) ind ON s.stock_code = ind.stock_code
-        <where>
-            s.corp_code IS NOT NULL AND TRIM(s.corp_code) &lt;&gt; ''
-            <if test="searchValue != null and searchValue != ''">
-                AND (s.stock_code LIKE CONCAT('%', #{searchValue}, '%')
-                OR s.stock_name LIKE CONCAT('%', #{searchValue}, '%')
-                OR s.corp_code LIKE CONCAT('%', #{searchValue}, '%'))
-            </if>
-            <if test="perMin != null">AND ind.per IS NOT NULL AND ind.per &gt;= #{perMin}</if>
-            <if test="perMax != null">AND ind.per IS NOT NULL AND ind.per &lt;= #{perMax}</if>
-            <if test="pbrMin != null">AND ind.pbr IS NOT NULL AND ind.pbr &gt;= #{pbrMin}</if>
-            <if test="pbrMax != null">AND ind.pbr IS NOT NULL AND ind.pbr &lt;= #{pbrMax}</if>
-            <if test="roeMin != null">AND ind.roe IS NOT NULL AND ind.roe &gt;= #{roeMin}</if>
-            <if test="roeMax != null">AND ind.roe IS NOT NULL AND ind.roe &lt;= #{roeMax}</if>
-            <if test="debtRatioMin != null">AND ind.debt_ratio IS NOT NULL AND ind.debt_ratio &gt;= #{debtRatioMin}</if>
-            <if test="debtRatioMax != null">AND ind.debt_ratio IS NOT NULL AND ind.debt_ratio &lt;= #{debtRatioMax}</if>
-            <if test="revenueGrowthMin != null">AND ind.revenue_growth IS NOT NULL AND ind.revenue_growth &gt;= #{revenueGrowthMin}</if>
-            <if test="revenueGrowthMax != null">AND ind.revenue_growth IS NOT NULL AND ind.revenue_growth &lt;= #{revenueGrowthMax}</if>
-            <if test="netIncomeGrowthMin != null">AND ind.net_income_growth IS NOT NULL AND ind.net_income_growth &gt;= #{netIncomeGrowthMin}</if>
-            <if test="netIncomeGrowthMax != null">AND ind.net_income_growth IS NOT NULL AND ind.net_income_growth &lt;= #{netIncomeGrowthMax}</if>
-        </where>
     </select>
 
     <select id="selectDetailsByCorpCode" resultType="com.kket.dart.DTO.CompanyDTO">
@@ -446,6 +285,57 @@
             CASE d.reprt_code
                 WHEN '11011' THEN 1 WHEN '11014' THEN 2 WHEN '11012' THEN 3 WHEN '11013' THEN 4 ELSE 5 END ASC,
             d.fs_div ASC
+    </select>
+
+    <!-- 수급 기준일: 일부 종목만 수집된 날은 제외 (stockMapper.selectGlobalLatestTradeDate 와 동일 규칙) -->
+    <select id="selectSupplyBaseDate" resultType="java.time.LocalDate">
+        WITH day_count AS (
+            SELECT trade_date, COUNT(*) AS cnt
+            FROM TB_TRADE_DAILY
+            WHERE investor_type = '개인'
+              AND trade_date &gt;= (SELECT MAX(trade_date) FROM TB_TRADE_DAILY) - INTERVAL 120 DAY
+            GROUP BY trade_date
+        )
+        SELECT MAX(trade_date) FROM day_count
+        WHERE cnt &gt;= (SELECT MAX(cnt) FROM day_count) * 0.5
+    </select>
+
+    <!-- 기준일 포함 최근 N거래일 중 첫날 -->
+    <select id="selectTradeDateBack" resultType="java.time.LocalDate">
+        SELECT MIN(trade_date) FROM (
+            SELECT DISTINCT trade_date FROM TB_TRADE_DAILY
+            WHERE investor_type = '개인' AND trade_date &lt;= #{baseDate}
+            ORDER BY trade_date DESC
+            LIMIT #{days}
+        ) t
+    </select>
+
+    <!--
+      종목별 수급 요약. 금액 = 순매수 수량 × 당일 종가(추정).
+      brk = 0 인 행이 기준일부터 끊기지 않은 연속 순매수 구간
+    -->
+    <select id="selectSupplySummary" resultType="com.kket.dart.DTO.SupplySummaryDTO">
+        SELECT
+            r.stock_code,
+            SUM(CASE WHEN r.investor_type = '외국인' AND r.trade_date &gt;= #{periodStart} THEN r.net_buy_qty * p.close_price END) AS foreign_amt,
+            SUM(CASE WHEN r.investor_type = '기관계' AND r.trade_date &gt;= #{periodStart} THEN r.net_buy_qty * p.close_price END) AS inst_amt,
+            SUM(CASE WHEN r.investor_type = '연기금등' AND r.trade_date &gt;= #{periodStart} THEN r.net_buy_qty * p.close_price END) AS pension_amt,
+            SUM(CASE WHEN r.investor_type = '개인' AND r.trade_date &gt;= #{periodStart} THEN r.net_buy_qty * p.close_price END) AS person_amt,
+            SUM(CASE WHEN r.investor_type = '외국인' AND r.brk = 0 THEN 1 ELSE 0 END) AS foreign_streak,
+            SUM(CASE WHEN r.investor_type = '기관계' AND r.brk = 0 THEN 1 ELSE 0 END) AS inst_streak,
+            SUM(CASE WHEN r.investor_type = '연기금등' AND r.brk = 0 THEN 1 ELSE 0 END) AS pension_streak,
+            SUM(CASE WHEN r.investor_type = '개인' AND r.brk = 0 THEN 1 ELSE 0 END) AS person_streak
+        FROM (
+            SELECT
+                stock_code, investor_type, trade_date, net_buy_qty,
+                SUM(CASE WHEN net_buy_qty &lt;= 0 THEN 1 ELSE 0 END)
+                    OVER (PARTITION BY stock_code, investor_type ORDER BY trade_date DESC) AS brk
+            FROM TB_TRADE_DAILY
+            WHERE investor_type IN ('외국인', '기관계', '연기금등', '개인')
+              AND trade_date BETWEEN #{streakStart} AND #{baseDate}
+        ) r
+        LEFT JOIN TB_TRADE_PRICE p ON p.stock_code = r.stock_code AND p.trade_date = r.trade_date
+        GROUP BY r.stock_code
     </select>
 
 </mapper>

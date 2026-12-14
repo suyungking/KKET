@@ -390,8 +390,8 @@ const canGoNextCalendarYear = computed(() => calendarYear.value < Number(todayYm
   width: 100%;
   max-width: 380px;
   border-radius: 0.75rem;
-  border: 1px solid #e2e8f0;
-  background: #fff;
+  border: 1px solid #2e2e34;
+  background: #1b1b1f;
   box-shadow: 0 20px 40px rgba(15, 23, 42, 0.12);
   padding: 0 0 1rem;
 }
@@ -410,7 +410,7 @@ const canGoNextCalendarYear = computed(() => calendarYear.value < Number(todayYm
   margin: 0;
   font-size: 1.05rem;
   font-weight: 700;
-  color: #0f172a;
+  color: #f4f4f5;
   line-height: 1.3;
 }
 
@@ -428,15 +428,15 @@ const canGoNextCalendarYear = computed(() => calendarYear.value < Number(todayYm
   border: none;
   border-radius: 0.35rem;
   background: transparent;
-  color: #64748b;
+  color: #9a9aa3;
   font-size: 1.375rem;
   line-height: 0;
   cursor: pointer;
 }
 
 .irm-close:hover {
-  background: #f1f5f9;
-  color: #0f172a;
+  background: #2a2a30;
+  color: #f4f4f5;
 }
 
 .irm-tabs {
@@ -450,17 +450,17 @@ const canGoNextCalendarYear = computed(() => calendarYear.value < Number(todayYm
   padding: 0.5rem 0.25rem;
   font-size: 0.78rem;
   font-weight: 600;
-  color: #334155;
-  background: #f8fafc;
-  border: 1px solid #e2e8f0;
+  color: #d4d4d8;
+  background: #232328;
+  border: 1px solid #2e2e34;
   border-radius: 0.35rem;
   cursor: pointer;
 }
 
 .irm-tab--active {
   border-color: #2563eb !important;
-  color: #1d4ed8 !important;
-  background: #eff6ff !important;
+  color: #93c5fd !important;
+  background: #1d2a44 !important;
   box-shadow: 0 0 0 1px rgba(37, 99, 235, 0.25);
 }
 
@@ -468,11 +468,11 @@ const canGoNextCalendarYear = computed(() => calendarYear.value < Number(todayYm
   margin: 0 1rem 0.85rem;
   padding: 0.65rem 0.85rem;
   border-radius: 0.4rem;
-  background: #f8fafc;
-  border: 1px solid #e2e8f0;
+  background: #232328;
+  border: 1px solid #2e2e34;
   font-size: 0.875rem;
   font-weight: 600;
-  color: #0f172a;
+  color: #f4f4f5;
   text-align: center;
 }
 
@@ -489,7 +489,7 @@ const canGoNextCalendarYear = computed(() => calendarYear.value < Number(todayYm
   text-align: center;
   font-size: 0.9375rem;
   font-weight: 700;
-  color: #0f172a;
+  color: #f4f4f5;
 }
 
 .irm-nav {
@@ -497,22 +497,22 @@ const canGoNextCalendarYear = computed(() => calendarYear.value < Number(todayYm
   padding: 0.25rem 0.35rem;
   font-size: 0.8rem;
   font-weight: 700;
-  color: #475569;
-  background: #fff;
-  border: 1px solid #e2e8f0;
+  color: #b4b4bc;
+  background: #1b1b1f;
+  border: 1px solid #2e2e34;
   border-radius: 0.3rem;
   cursor: pointer;
 }
 
 .irm-nav:hover:not(:disabled) {
-  border-color: #93c5fd;
-  color: #1d4ed8;
+  border-color: #3b5f9e;
+  color: #93c5fd;
 }
 
 .irm-nav:disabled {
   opacity: 0.38;
   cursor: not-allowed;
-  color: #94a3b8;
+  color: #7c7c86;
 }
 
 .irm-weekdays {
@@ -523,7 +523,7 @@ const canGoNextCalendarYear = computed(() => calendarYear.value < Number(todayYm
   text-align: center;
   font-size: 0.7rem;
   font-weight: 600;
-  color: #94a3b8;
+  color: #7c7c86;
 }
 
 .irm-wd:first-child {
@@ -531,7 +531,7 @@ const canGoNextCalendarYear = computed(() => calendarYear.value < Number(todayYm
 }
 
 .irm-wd:last-child {
-  color: #2563eb;
+  color: #60a5fa;
 }
 
 .irm-grid {
@@ -548,8 +548,8 @@ const canGoNextCalendarYear = computed(() => calendarYear.value < Number(todayYm
   border-radius: 0.3rem;
   font-size: 0.78rem;
   font-weight: 600;
-  color: #334155;
-  background: #f8fafc;
+  color: #d4d4d8;
+  background: #232328;
   cursor: pointer;
   position: relative;
 }
@@ -562,8 +562,8 @@ const canGoNextCalendarYear = computed(() => calendarYear.value < Number(todayYm
 .irm-cell--future {
   opacity: 0.32;
   cursor: not-allowed;
-  background: #f1f5f9;
-  color: #94a3b8;
+  background: #2a2a30;
+  color: #7c7c86;
 }
 
 .irm-cell.is-sun:not(.irm-cell--muted):not(:disabled) {
@@ -571,21 +571,21 @@ const canGoNextCalendarYear = computed(() => calendarYear.value < Number(todayYm
 }
 
 .irm-cell.is-sat:not(.irm-cell--muted):not(:disabled) {
-  color: #2563eb;
+  color: #60a5fa;
 }
 
 .irm-cell--in-range {
-  background: #dbeafe;
+  background: #24375c;
 }
 
 .irm-cell--from,
 .irm-cell--to {
   box-shadow: inset 0 0 0 2px #2563eb;
-  color: #1d4ed8;
+  color: #93c5fd;
 }
 
 .irm-cell:hover:not(:disabled) {
-  background: #eff6ff;
+  background: #1d2a44;
 }
 
 .irm-actions {
@@ -605,14 +605,14 @@ const canGoNextCalendarYear = computed(() => calendarYear.value < Number(todayYm
 }
 
 .irm-btn--ghost {
-  background: #fff;
-  border-color: #e2e8f0;
-  color: #475569;
+  background: #1b1b1f;
+  border-color: #2e2e34;
+  color: #b4b4bc;
 }
 
 .irm-btn--ghost:hover {
-  background: #f8fafc;
-  border-color: #cbd5e1;
+  background: #232328;
+  border-color: #3f3f46;
 }
 
 .irm-btn--primary {

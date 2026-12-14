@@ -4,6 +4,7 @@ import { computed, nextTick, ref, watch } from 'vue'
 import { useRoute, useRouter } from 'vue-router'
 import DailyDetailCandleChart from './DailyDetailCandleChart.vue'
 import InvestorRangeModal from './InvestorRangeModal.vue'
+import InvestorFlowChart from './InvestorFlowChart.vue'
 
 const route = useRoute()
 const router = useRouter()
@@ -39,10 +40,11 @@ const loadingPension = ref(false)
 const pensionError = ref('')
 
 /** 일봉 최초 로드 시 최신일 기준 개월 수 (투자자 1·3·6개월과 무관) */
-const CHART_INITIAL_MONTHS = 12
+const CHART_INITIAL_MONTHS = 36
 const PENSION_INVESTOR_TYPE = '연기금등'
 
 const periodOptions = [
+  { key: '1w', label: '1주', days: 7 },
   { key: '1m', label: '1개월', months: 1 },
   { key: '3m', label: '3개월', months: 3 },
   { key: '6m', label: '6개월', months: 6 },
@@ -141,6 +143,9 @@ const groupRowsByDate = (rawRows) => {
         closePrice: row.closePrice ?? null,
         highPrice: row.highPrice ?? null,
         lowPrice: row.lowPrice ?? null,
+        openPrice: row.openPrice ?? null,
+        volume: row.volume ?? null,
+        tradeValue: row.tradeValue ?? null,
         values: {}
       })
     }
@@ -172,7 +177,7 @@ const groupedRowsDisplay = computed(() =>
   [...groupedRows.value].sort((a, b) => String(b.tradeDate).localeCompare(String(a.tradeDate)))
 )
 
-/** 차트용: 과거→최신, 시가=전일 종가 (시가 미제공) */
+/** 차트용: 과거→최신. 시가가 없는 과거 데이터는 전일 종가로 대신하고 openEstimated 표시 */
 const candleChartPoints = computed(() => {
   const rows = [...groupRowsByDate(candleRows.value)].sort((a, b) =>
     String(a.tradeDate).localeCompare(String(b.tradeDate))
@@ -185,9 +190,20 @@ const candleChartPoints = computed(() => {
     const c = Number(r.closePrice)
     if (![h, l, c].every(Number.isFinite)) continue
     const prevC = i > 0 ? Number(rows[i - 1].closePrice) : c
-    const o = Number.isFinite(prevC) ? prevC : c
+    const openEstimated = r.openPrice == null
+    const o = openEstimated ? (Number.isFinite(prevC) ? prevC : c) : Number(r.openPrice)
     const t = new Date(`${r.tradeDate}T12:00:00`).getTime()
-    out.push({ x: t, o, h, l, c })
+    out.push({
+      x: t,
+      o,
+      h,
+      l,
+      c,
+      openEstimated,
+      prevClose: i > 0 && Number.isFinite(prevC) ? prevC : null,
+      volume: r.volume == null ? null : Number(r.volume),
+      tradeValue: r.tradeValue == null ? null : Number(r.tradeValue),
+    })
   }
   return out
 })
@@ -365,10 +381,13 @@ const loadStockPage = async () => {
   }
 }
 
-/** 투자자 표만 기간 변경 (일봉 데이터는 그대로) */
+let investorRequestSeq = 0
+
+/** 투자자 그래프·표 기간 변경 (일봉 데이터는 그대로) */
 const fetchInvestorRange = async (startDate, endDate) => {
   if (!stockCode.value || !startDate || !endDate) return
 
+  const seq = ++investorRequestSeq
   loadingInvestor.value = true
   error.value = ''
   try {
@@ -379,21 +398,30 @@ const fetchInvestorRange = async (startDate, endDate) => {
         endDate
       }
     })
-    investorRows.value = data.rows || []
+    if (seq === investorRequestSeq) investorRows.value = data.rows || []
   } catch (err) {
-    error.value = err.message || '투자자 수급 조회 실패'
+    if (seq === investorRequestSeq) error.value = err.message || '투자자 수급 조회 실패'
   } finally {
-    loadingInvestor.value = false
+    if (seq === investorRequestSeq) loadingInvestor.value = false
   }
 }
 
-const applyInvestorPreset = async (rangeKey, months) => {
+const applyInvestorPreset = async ({ months, days }) => {
   const baseDate = detail.value.latestTradeDate || detail.value.endDate
   if (!baseDate) return
 
   const endDate = baseDate
-  const startDate = buildStartDate(baseDate, months)
+  // 1주는 기준일 포함 7일, 나머지는 개월 단위
+  const startDate = days ? subtractCalendarDays(baseDate, days - 1) : buildStartDate(baseDate, months)
   await fetchInvestorRange(startDate, endDate)
+}
+
+const selectPreset = (key) => {
+  const opt = periodOptions.find((o) => o.key === key)
+  if (!opt) return
+  presetKey.value = key
+  investorRangeSummary.value = ''
+  applyInvestorPreset(opt)
 }
 
 const onPresetSelectChange = (e) => {
@@ -409,10 +437,7 @@ const onPresetSelectChange = (e) => {
     })
     return
   }
-  presetKey.value = k
-  investorRangeSummary.value = ''
-  const opt = periodOptions.find((o) => o.key === k)
-  if (opt) applyInvestorPreset(opt.key, opt.months)
+  selectPreset(k)
 }
 
 const onInvestorRangeConfirm = async ({ startDate, endDate }) => {
@@ -514,10 +539,6 @@ const fetchOlderForChart = async () => {
   }
 }
 
-const goBack = () => {
-  router.back()
-}
-
 watch(
   stockCode,
   () => loadStockPage(),
@@ -530,7 +551,6 @@ watch(
 <template>
   <section class="daily-detail daily-detail--light">
     <div class="daily-detail__inner">
-    <button type="button" class="btn-back" @click="goBack">← 뒤로가기</button>
 
     <header class="card card--header">
       <div class="header-main">
@@ -587,6 +607,17 @@ watch(
       :has-more-past="!pastExhausted"
       :loading-older="loadingOlder"
       @need-older="fetchOlderForChart"
+    />
+
+    <InvestorFlowChart
+      v-if="!error"
+      :rows="investorRows"
+      :period-options="periodOptions"
+      :active-period="investorRangeSummary ? '' : presetKey"
+      :custom-summary="investorRangeSummary"
+      :loading="loading || loadingInvestor"
+      @select-period="selectPreset"
+      @custom="rangeModalOpen = true"
     />
 
     <div v-if="!error" class="table-card">
@@ -699,8 +730,8 @@ watch(
   min-height: 100vh;
   width: 100%;
   text-align: left;
-  background: #f0f2f5;
-  color: #0f172a;
+  background: #121214;
+  color: #f4f4f5;
 }
 
 .daily-detail__inner {
@@ -711,33 +742,11 @@ watch(
   box-sizing: border-box;
 }
 
-.btn-back {
-  display: inline-flex;
-  align-items: center;
-  margin-bottom: 1rem;
-  padding: 0.5rem 0.9rem;
-  font-size: 0.8125rem;
-  font-weight: 600;
-  color: #475569;
-  background: #fff;
-  border: 1px solid #e2e8f0;
-  border-radius: 0.5rem;
-  cursor: pointer;
-  transition:
-    background 0.15s ease,
-    border-color 0.15s ease,
-    color 0.15s ease;
-}
 
-.btn-back:hover {
-  background: #f8fafc;
-  border-color: #cbd5e1;
-  color: #0f172a;
-}
 
 .card {
-  background: #fff;
-  border: 1px solid #e2e8f0;
+  background: #1b1b1f;
+  border: 1px solid #2e2e34;
   border-radius: 0.75rem;
   box-shadow: 0 1px 3px rgba(15, 23, 42, 0.06);
 }
@@ -777,14 +786,14 @@ watch(
   margin: 0;
   font-size: 0.875rem;
   font-weight: 500;
-  color: #64748b;
+  color: #9a9aa3;
 }
 
 .header-market-line__code {
   margin-left: 0.4rem;
   font-family: ui-monospace, SFMono-Regular, Menlo, Monaco, Consolas, monospace;
   font-size: 0.875rem;
-  color: #334155;
+  color: #d4d4d8;
   font-weight: 600;
 }
 
@@ -795,9 +804,9 @@ watch(
   padding: 0.45rem 0.85rem;
   font-size: 0.8125rem;
   font-weight: 600;
-  color: #1d4ed8;
-  background: #eff6ff;
-  border: 1px solid #bfdbfe;
+  color: #93c5fd;
+  background: #1d2a44;
+  border: 1px solid #2b4573;
   border-radius: 0.5rem;
   cursor: pointer;
   transition:
@@ -807,9 +816,9 @@ watch(
 }
 
 .btn-dart-link:hover {
-  background: #dbeafe;
-  border-color: #93c5fd;
-  color: #1e40af;
+  background: #24375c;
+  border-color: #3b5f9e;
+  color: #93c5fd;
 }
 
 .header-main .page-title {
@@ -822,7 +831,7 @@ watch(
   font-weight: 700;
   letter-spacing: -0.02em;
   line-height: 1.15;
-  color: #0f172a;
+  color: #f4f4f5;
 }
 
 @media (min-width: 640px) {
@@ -874,7 +883,7 @@ watch(
   font-size: 1.75rem;
   font-weight: 700;
   letter-spacing: -0.02em;
-  color: #0f172a;
+  color: #f4f4f5;
 }
 
 .header-price__delta {
@@ -883,15 +892,15 @@ watch(
 }
 
 .delta-price--up {
-  color: #dc2626;
+  color: #f87171;
 }
 
 .delta-price--down {
-  color: #2563eb;
+  color: #60a5fa;
 }
 
 .delta-price--muted {
-  color: #64748b;
+  color: #9a9aa3;
 }
 
 .period-select-wrap {
@@ -919,16 +928,16 @@ watch(
   padding: 0.55rem 2rem 0.55rem 0.85rem;
   font-size: 0.875rem;
   font-weight: 600;
-  color: #0f172a;
-  background: #f8fafc;
-  border: 1px solid #e2e8f0;
+  color: #f4f4f5;
+  background: #232328;
+  border: 1px solid #2e2e34;
   border-radius: 0.35rem;
   cursor: pointer;
   outline: none;
 }
 
 .period-select:hover {
-  border-color: #cbd5e1;
+  border-color: #3f3f46;
 }
 
 .period-select:focus {
@@ -937,25 +946,25 @@ watch(
 }
 
 .period-select option {
-  background: #fff;
-  color: #0f172a;
+  background: #1b1b1f;
+  color: #f4f4f5;
 }
 
 .error {
   margin-bottom: 16px;
-  color: #b91c1c;
+  color: #f87171;
 }
 
 .loading-inline {
   padding: 2rem;
   text-align: center;
-  color: #64748b;
+  color: #9a9aa3;
   font-size: 0.9375rem;
 }
 
 .table-card {
-  background: #fff;
-  border: 1px solid #e2e8f0;
+  background: #1b1b1f;
+  border: 1px solid #2e2e34;
   border-radius: 0.75rem;
   overflow: hidden;
   box-shadow: 0 1px 3px rgba(15, 23, 42, 0.06);
@@ -968,14 +977,14 @@ watch(
   justify-content: space-between;
   gap: 0.75rem 1rem;
   padding: 0.85rem 1.25rem;
-  border-bottom: 1px solid #e2e8f0;
-  background: #f8fafc;
+  border-bottom: 1px solid #2e2e34;
+  background: #232328;
 }
 
 .investor-toolbar__title {
   font-size: 0.9375rem;
   font-weight: 700;
-  color: #0f172a;
+  color: #f4f4f5;
 }
 
 .investor-toolbar__controls {
@@ -1005,13 +1014,13 @@ table {
 th,
 td {
   padding: 0.65rem 0.75rem;
-  border-bottom: 1px solid #e2e8f0;
+  border-bottom: 1px solid #2e2e34;
   text-align: center;
 }
 
 th {
-  background: #f1f5f9;
-  color: #334155;
+  background: #2a2a30;
+  color: #d4d4d8;
   white-space: nowrap;
   font-weight: 600;
 }
@@ -1022,32 +1031,32 @@ th {
 }
 
 tbody tr {
-  background: #fff;
+  background: #1b1b1f;
 }
 
 tbody tr:nth-child(even) {
-  background: #f8fafc;
+  background: #232328;
 }
 
 tbody tr:hover {
-  background: #eff6ff;
+  background: #1d2a44;
 }
 
 .td-date {
-  color: #475569;
+  color: #b4b4bc;
   white-space: nowrap;
 }
 
 .positive {
-  color: #dc2626;
+  color: #f87171;
 }
 
 .negative {
-  color: #2563eb;
+  color: #60a5fa;
 }
 
 .zero {
-  color: #64748b;
+  color: #9a9aa3;
 }
 
 .pension-card {
@@ -1058,26 +1067,26 @@ tbody tr:hover {
   padding: 0.5rem 0.9rem;
   font-size: 0.8125rem;
   font-weight: 600;
-  color: #1d4ed8;
-  background: #eff6ff;
-  border: 1px solid #bfdbfe;
+  color: #93c5fd;
+  background: #1d2a44;
+  border: 1px solid #2b4573;
   border-radius: 0.35rem;
   cursor: pointer;
 }
 
 .btn-pension-range:hover {
-  background: #dbeafe;
-  border-color: #93c5fd;
+  background: #24375c;
+  border-color: #3b5f9e;
 }
 
 .pension-range-chip {
   font-size: 0.75rem;
   font-weight: 600;
-  color: #475569;
+  color: #b4b4bc;
   padding: 0.35rem 0.65rem;
   border-radius: 0.35rem;
-  background: #fff;
-  border: 1px solid #e2e8f0;
+  background: #1b1b1f;
+  border: 1px solid #2e2e34;
 }
 
 .pension-body {
@@ -1088,7 +1097,7 @@ tbody tr:hover {
 .pension-hint {
   margin: 0;
   font-size: 0.875rem;
-  color: #64748b;
+  color: #9a9aa3;
   line-height: 1.5;
 }
 
@@ -1099,7 +1108,7 @@ tbody tr:hover {
 .pension-error {
   margin: 0;
   font-size: 0.875rem;
-  color: #b91c1c;
+  color: #f87171;
 }
 
 .pension-total {

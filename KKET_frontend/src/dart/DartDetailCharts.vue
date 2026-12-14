@@ -53,24 +53,24 @@ const commonOptions = (xRotation = 0) => ({
   interaction: { mode: 'index', intersect: false },
   plugins: {
     legend: {
-      labels: { color: '#64748b', boxWidth: 10, font: { size: 11 } },
+      labels: { color: '#9a9aa3', boxWidth: 10, font: { size: 11 } },
     },
     tooltip: {
-      backgroundColor: 'rgba(255, 255, 255, 0.97)',
-      titleColor: '#0f172a',
-      bodyColor: '#475569',
-      borderColor: 'rgba(226, 232, 240, 0.95)',
+      backgroundColor: 'rgba(39, 39, 43, 0.97)',
+      titleColor: '#f4f4f5',
+      bodyColor: '#c4c4cc',
+      borderColor: '#3f3f46',
       borderWidth: 1,
     },
   },
   scales: {
     x: {
-      ticks: { color: '#64748b', maxRotation: xRotation, minRotation: xRotation },
-      grid: { color: 'rgba(15, 23, 42, 0.06)' },
+      ticks: { color: '#9a9aa3', maxRotation: xRotation, minRotation: xRotation },
+      grid: { color: 'rgba(255, 255, 255, 0.08)' },
     },
     y: {
-      ticks: { color: '#64748b' },
-      grid: { color: 'rgba(15, 23, 42, 0.06)' },
+      ticks: { color: '#9a9aa3' },
+      grid: { color: 'rgba(255, 255, 255, 0.08)' },
     },
   },
 })
@@ -111,7 +111,7 @@ function buildSingleLine(el, labels, data, datasetLabel, title, borderColor, xRo
         title: {
           display: true,
           text: title,
-          color: '#0f172a',
+          color: '#f4f4f5',
           font: { size: 13, weight: '600' },
         },
       },
@@ -119,7 +119,7 @@ function buildSingleLine(el, labels, data, datasetLabel, title, borderColor, xRo
         ...commonOptions(xRotation).scales,
         y: {
           ...commonOptions(xRotation).scales.y,
-          title: { display: true, text: '억원', color: '#64748b', font: { size: 10 } },
+          title: { display: true, text: '억원', color: '#9a9aa3', font: { size: 10 } },
         },
       },
     },
@@ -198,7 +198,7 @@ const redraw = () => {
         title: {
           display: true,
           text: `ROE · PBR 추이 ${suffix.value}`,
-          color: '#0f172a',
+          color: '#f4f4f5',
           font: { size: 13, weight: '600' },
         },
       },
@@ -207,16 +207,16 @@ const redraw = () => {
         y: {
           type: 'linear',
           position: 'left',
-          ticks: { color: '#64748b' },
-          grid: { color: 'rgba(15, 23, 42, 0.06)' },
-          title: { display: true, text: 'ROE (%)', color: '#64748b', font: { size: 10 } },
+          ticks: { color: '#9a9aa3' },
+          grid: { color: 'rgba(255, 255, 255, 0.08)' },
+          title: { display: true, text: 'ROE (%)', color: '#9a9aa3', font: { size: 10 } },
         },
         y1: {
           type: 'linear',
           position: 'right',
-          ticks: { color: '#64748b' },
+          ticks: { color: '#9a9aa3' },
           grid: { drawOnChartArea: false },
-          title: { display: true, text: 'PBR (배)', color: '#64748b', font: { size: 10 } },
+          title: { display: true, text: 'PBR (배)', color: '#9a9aa3', font: { size: 10 } },
         },
       },
     },
@@ -271,8 +271,8 @@ onBeforeUnmount(() => {
 .charts-card {
   padding: 1rem 1.25rem 1.25rem;
   margin-bottom: 1.25rem;
-  background: #fff;
-  border: 1px solid #e2e8f0;
+  background: #1b1b1f;
+  border: 1px solid #2e2e34;
   border-radius: 0.75rem;
   box-shadow: 0 1px 3px rgba(15, 23, 42, 0.06);
 }
@@ -284,7 +284,7 @@ onBeforeUnmount(() => {
 .charts-hint {
   margin: 0;
   font-size: 0.875rem;
-  color: #64748b;
+  color: #9a9aa3;
 }
 
 .charts-grid {

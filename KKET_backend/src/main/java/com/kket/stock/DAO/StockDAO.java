@@ -12,6 +12,7 @@ import com.kket.stock.DTO.MarketInvestorFlowRowDTO;
 import com.kket.stock.DTO.PensionTopBuyDTO;
 import com.kket.stock.DTO.StockDTO;
 import com.kket.stock.DTO.StockDailyDetailDTO;
+import com.kket.stock.DTO.TradeValueTopDTO;
 
 @Mapper
 public interface StockDAO {
@@ -26,6 +27,8 @@ public interface StockDAO {
     List<StockDailyDetailDTO> selectDailyDetails(Map<String, Object> params);
 
     LocalDate selectGlobalLatestTradeDate();
+
+    List<TradeValueTopDTO> selectTradeValueTop(@Param("limit") int limit);
 
     List<MarketInvestorFlowRowDTO> selectMarketInvestorFlow(@Param("tradeDate") LocalDate tradeDate);
 

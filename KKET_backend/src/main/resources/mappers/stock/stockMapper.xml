@@ -65,7 +65,10 @@
             SUM(td.net_buy_qty) AS net_buy_qty,
             MAX(tp.high_price) AS high_price,
             MAX(tp.low_price) AS low_price,
-            MAX(tp.close_price) AS close_price
+            MAX(tp.close_price) AS close_price,
+            MAX(tp.open_price) AS open_price,
+            MAX(tp.volume) AS volume,
+            MAX(tp.trade_value) AS trade_value
         FROM TB_TRADE_DAILY td
         LEFT JOIN TB_TRADE_PRICE tp
             ON tp.stock_code = td.stock_code
@@ -77,8 +80,36 @@
     </select>
 
     <select id="selectGlobalLatestTradeDate" resultType="java.time.LocalDate">
+        <!-- 일부 종목만 수집된 날짜는 제외: 최근 120일 중 종목 수가 최대치의 절반 이상인 마지막 날 -->
+        WITH day_count AS (
+            SELECT trade_date, COUNT(*) AS cnt
+            FROM TB_TRADE_DAILY
+            WHERE investor_type = '개인'
+              AND trade_date &gt;= (SELECT MAX(trade_date) FROM TB_TRADE_DAILY) - INTERVAL 120 DAY
+            GROUP BY trade_date
+        )
         SELECT MAX(trade_date)
-        FROM TB_TRADE_DAILY
+        FROM day_count
+        WHERE cnt &gt;= (SELECT MAX(cnt) FROM day_count) * 0.5
+    </select>
+
+    <select id="selectTradeValueTop" resultType="com.kket.stock.DTO.TradeValueTopDTO">
+        SELECT
+            p.trade_date,
+            p.stock_code,
+            s.stock_name,
+            s.market,
+            p.close_price,
+            p.price_change,
+            p.change_rate,
+            p.volume,
+            p.trade_value
+        FROM TB_TRADE_PRICE p
+        INNER JOIN TB_STOCK s ON s.stock_code = p.stock_code
+        WHERE p.trade_date = (SELECT MAX(trade_date) FROM TB_TRADE_PRICE WHERE trade_value IS NOT NULL)
+          AND p.trade_value IS NOT NULL
+        ORDER BY p.trade_value DESC
+        LIMIT #{limit}
     </select>
 
     <select id="selectMarketInvestorFlow" resultType="com.kket.stock.DTO.MarketInvestorFlowRowDTO">

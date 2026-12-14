@@ -88,12 +88,39 @@ def _normalize_investor_type(inv_type_raw: str) -> str:
             return "UNKNOWN"
 
 
-def _extract_daily_prices(r0: dict) -> tuple[Optional[int], Optional[int], Optional[int]]:
-    """row에서 최고가/최저가/종가 추출. KIS API 필드명 후보 사용."""
-    high = _to_int_like(_pick_first(r0, ["stck_hgpr", "stck_prpr_high", "high_price", "hgpr"]))
-    low = _to_int_like(_pick_first(r0, ["stck_lwpr", "stck_prpr_low", "low_price", "lwpr"]))
-    close = _to_int_like(_pick_first(r0, ["stck_clpr", "stck_prpr", "close_price", "clpr"]))
-    return (high, low, close)
+PRICE_COLUMNS = (
+    "high_price",
+    "low_price",
+    "close_price",
+    "open_price",
+    "volume",
+    "trade_value",
+    "price_change",
+    "change_rate",
+)
+
+
+def _to_float_like(v):
+    if v is None:
+        return None
+    try:
+        return float(str(v).strip().replace(",", ""))
+    except ValueError:
+        return None
+
+
+def _extract_daily_prices(r0: dict) -> dict:
+    """row에서 시세(PRICE_COLUMNS) 추출. 값이 없으면 None."""
+    return {
+        "high_price": _to_int_like(_pick_first(r0, ["stck_hgpr", "stck_prpr_high", "high_price", "hgpr"])),
+        "low_price": _to_int_like(_pick_first(r0, ["stck_lwpr", "stck_prpr_low", "low_price", "lwpr"])),
+        "close_price": _to_int_like(_pick_first(r0, ["stck_clpr", "stck_prpr", "close_price", "clpr"])),
+        "open_price": _to_int_like(_pick_first(r0, ["stck_oprc"])),
+        "volume": _to_int_like(_pick_first(r0, ["acml_vol"])),
+        "trade_value": _to_int_like(_pick_first(r0, ["acml_tr_pbmn"])),
+        "price_change": _to_int_like(_pick_first(r0, ["prdy_vrss"])),
+        "change_rate": _to_float_like(_pick_first(r0, ["prdy_ctrt"])),
+    }
 
 
 INVESTOR_NAME_NORMALIZATION: dict[str, str] = {
@@ -125,17 +152,17 @@ def extract_api_trade_date_yyyymmdd(rows: list) -> Optional[str]:
     return None
 
 
-def extract_trade_entries(rows: list[dict]) -> tuple[list[tuple[str, int]], Optional[int], Optional[int], Optional[int]]:
+def extract_trade_entries(rows: list[dict]) -> tuple[list[tuple[str, int]], dict]:
     """
     KIS 응답의 rows에서 (investor_type, net_buy_qty) 리스트와
-    해당일 최고가/최저가/종가를 추출해 반환.
-    반환: (entries, high_price, low_price, close_price)
+    해당일 시세를 추출해 반환.
+    반환: (entries, price)  price 는 PRICE_COLUMNS 를 키로 갖는 dict
     """
     entries: list[tuple[str, int]] = []
-    high_price, low_price, close_price = None, None, None
+    price: dict = {}
 
     if not rows:
-        return (entries, high_price, low_price, close_price)
+        return (entries, price)
 
     # 각 row는 하나의 날짜 데이터이고, 그 안에 여러 투자자 유형의 순매수 수량이 모두 들어있음
     # 첫 번째 row만 사용 (같은 날짜이므로)
@@ -166,12 +193,9 @@ def extract_trade_entries(rows: list[dict]) -> tuple[list[tuple[str, int]], Opti
                 normalized = INVESTOR_NAME_NORMALIZATION.get(inv_type, inv_type)
                 entries.append((normalized, qty))
 
-        high_price, low_price, close_price = _extract_daily_prices(r0)
+        price = _extract_daily_prices(r0)
 
-        if entries:
-            return (entries, high_price, low_price, close_price)
-
-    return (entries, high_price, low_price, close_price)
+    return (entries, price)
 
 
 def db_check_exists_trade_daily(stock_code: str, trade_date_yyyymmdd: str) -> bool:
@@ -304,35 +328,20 @@ def db_upsert_trade_daily_with_conn(
         cur.executemany(sql, params)
 
 
-def db_upsert_trade_price(
-    stock_code: str,
-    trade_date_yyyymmdd: str,
-    high_price: Optional[int],
-    low_price: Optional[int],
-    close_price: Optional[int],
-) -> None:
-    """TB_TRADE_PRICE: 일자·종목별 고/저/종 (순매수 이후에 호출)"""
-    if high_price is None and low_price is None and close_price is None:
-        return
-
-    trade_date = _yyyymmdd_to_date_str(trade_date_yyyymmdd)
+def db_upsert_trade_price(stock_code: str, trade_date_yyyymmdd: str, price: dict) -> None:
+    """TB_TRADE_PRICE: 일자·종목별 시세 (순매수 이후에 호출)"""
     conn = get_connection()
     try:
         with conn.cursor() as cur:
             cur.execute("SELECT 1 FROM TB_STOCK WHERE stock_code=%s LIMIT 1", (stock_code,))
             if cur.fetchone() is None:
                 return
-            cur.execute(
-                """
-                INSERT INTO TB_TRADE_PRICE (stock_code, trade_date, high_price, low_price, close_price)
-                VALUES (%s, %s, %s, %s, %s)
-                ON DUPLICATE KEY UPDATE
-                    high_price = COALESCE(VALUES(high_price), high_price),
-                    low_price = COALESCE(VALUES(low_price), low_price),
-                    close_price = COALESCE(VALUES(close_price), close_price)
-                """,
-                (stock_code, trade_date, high_price, low_price, close_price),
-            )
+        db_upsert_trade_price_with_conn(
+            conn,
+            stock_code=stock_code,
+            trade_date_yyyymmdd=trade_date_yyyymmdd,
+            price=price,
+        )
         conn.commit()
     except Exception:
         conn.rollback()
@@ -346,29 +355,23 @@ def db_upsert_trade_price_with_conn(
     *,
     stock_code: str,
     trade_date_yyyymmdd: str,
-    high_price: Optional[int],
-    low_price: Optional[int],
-    close_price: Optional[int],
+    price: dict,
     stock_fk_ok: bool = True,
 ) -> None:
     """배치용: TB_TRADE_PRICE (TB_TRADE_DAILY 저장 직후 같은 트랜잭션에서 호출)"""
-    if high_price is None and low_price is None and close_price is None:
-        return
-    if not stock_fk_ok:
+    values = [price.get(c) for c in PRICE_COLUMNS]
+    if not stock_fk_ok or all(v is None for v in values):
         return
 
     trade_date = _yyyymmdd_to_date_str(trade_date_yyyymmdd)
+    columns = ", ".join(PRICE_COLUMNS)
+    marks = ", ".join(["%s"] * len(PRICE_COLUMNS))
+    updates = ", ".join(f"{c} = COALESCE(VALUES({c}), {c})" for c in PRICE_COLUMNS)
     with conn.cursor() as cur:
         cur.execute(
-            """
-            INSERT INTO TB_TRADE_PRICE (stock_code, trade_date, high_price, low_price, close_price)
-            VALUES (%s, %s, %s, %s, %s)
-            ON DUPLICATE KEY UPDATE
-                high_price = COALESCE(VALUES(high_price), high_price),
-                low_price = COALESCE(VALUES(low_price), low_price),
-                close_price = COALESCE(VALUES(close_price), close_price)
-            """,
-            (stock_code, trade_date, high_price, low_price, close_price),
+            f"INSERT INTO TB_TRADE_PRICE (stock_code, trade_date, {columns}) "
+            f"VALUES (%s, %s, {marks}) ON DUPLICATE KEY UPDATE {updates}",
+            (stock_code, trade_date, *values),
         )
 
 
@@ -511,20 +514,24 @@ def fetch_investor_trade_by_stock_daily(
         "FID_ETC_CLS_CODE": "",              # 공란 입력 (명세서)
     }
 
-    r = requests.get(url, headers=headers, params=params, timeout=20)
-    
-    # 401/403 에러 처리 (토큰 만료 또는 권한 없음)
-    if r.status_code == 401 or r.status_code == 403:
-        # 토큰 강제 갱신
-        token = get_access_token(force_refresh=True)
-        headers["authorization"] = f"Bearer {token}"
-        # 재시도
+    refreshed = False
+    for attempt in range(4):
         r = requests.get(url, headers=headers, params=params, timeout=20)
-        r.raise_for_status()
-    else:
-        r.raise_for_status()
-    
+        # 초당 호출 한도 초과(EGW00201): 잠시 쉬고 재시도
+        if "EGW00201" in r.text and attempt < 3:
+            time.sleep(1.0)
+            continue
+        # 401/403: 토큰 만료 가능성 → 한 번만 강제 갱신
+        if r.status_code in (401, 403) and not refreshed:
+            refreshed = True
+            headers["authorization"] = f"Bearer {get_access_token(force_refresh=True)}"
+            continue
+        break
+    r.raise_for_status()
+
     result = r.json()
+    if result.get("rt_cd", "0") != "0":
+        raise RuntimeError(f"KIS 응답 오류: {result.get('msg_cd')} {result.get('msg1')}")
     return result
 
 @app.get("/")
@@ -631,80 +638,69 @@ def batch_fetch_trades(
                     else set()
                 )
 
-                for date_yyyymmdd in date_list:
-                    try:
-                        # 중복 체크(종목/기간 벌크 조회 결과로 스킵)
-                        if skip_existing and date_yyyymmdd in existing_dates:
-                            stats["skipped_dates"] += 1
-                            continue
+                if skip_existing:
+                    stats["skipped_dates"] += len(existing_dates)
+                pending = set(date_list) - existing_dates
 
-                        # API 호출
+                # 응답 한 번에 기준일부터 과거 30거래일이 오므로, 최신 날짜부터 거슬러 올라간다.
+                # 중간에 실패하면 MAX(trade_date)+1 재개 시 빈 구간이 남으므로 종목 단위로 commit.
+                target = None
+                try:
+                    saved_dates, saved_entries = 0, 0
+                    while pending:
+                        target = max(pending)
                         data = fetch_investor_trade_by_stock_daily(
                             stock_code=stock_code,
-                            date_yyyymmdd=date_yyyymmdd,
+                            date_yyyymmdd=target,
                         )
+                        time.sleep(delay_seconds)
 
-                        # 데이터 파싱
-                        rows = find_first_list_in_json(data)
-                        if not rows:
-                            continue
+                        by_date = {}
+                        for row in data.get("output2") or []:
+                            d = extract_api_trade_date_yyyymmdd([row])
+                            if d and d <= target:
+                                by_date[d] = row
+                        if not by_date:
+                            break  # 더 과거 데이터 없음
 
-                        # 공휴일 등: API가 직전 거래일 데이터를 주면 요청일과 다름 → 저장 금지
-                        api_trade_date = extract_api_trade_date_yyyymmdd(rows)
-                        if not api_trade_date or api_trade_date != date_yyyymmdd:
-                            stats["skipped_non_trading"] += 1
-                            continue
+                        for d in sorted(pending & by_date.keys()):
+                            entries, price = extract_trade_entries([by_date[d]])
+                            if not entries:
+                                continue
+                            db_upsert_trade_daily_with_conn(
+                                conn_stock,
+                                stock_code=stock_code,
+                                trade_date_yyyymmdd=d,
+                                entries=entries,
+                                stock_fk_ok=stock_fk_ok,
+                            )
+                            db_upsert_trade_price_with_conn(
+                                conn_stock,
+                                stock_code=stock_code,
+                                trade_date_yyyymmdd=d,
+                                price=price,
+                                stock_fk_ok=stock_fk_ok,
+                            )
+                            saved_entries += len(entries)
+                            saved_dates += 1
 
-                        # 투자자별 데이터 추출 및 가격 추출
-                        entries, high_price, low_price, close_price = extract_trade_entries(rows)
-                        if not entries:
-                            continue
+                        # 응답이 덮은 구간(휴장일 포함)은 처리 완료
+                        oldest = min(by_date)
+                        pending = {d for d in pending if d < oldest}
 
-                        # 1) TB_TRADE_DAILY: 투자자별 순매수 먼저 (실제 영업일만)
-                        db_upsert_trade_daily_with_conn(
-                            conn_stock,
-                            stock_code=stock_code,
-                            trade_date_yyyymmdd=api_trade_date,
-                            entries=entries,
-                            stock_fk_ok=stock_fk_ok,
-                        )
-                        # 2) TB_TRADE_PRICE: 같은 일자 시세
-                        db_upsert_trade_price_with_conn(
-                            conn_stock,
-                            stock_code=stock_code,
-                            trade_date_yyyymmdd=api_trade_date,
-                            high_price=high_price,
-                            low_price=low_price,
-                            close_price=close_price,
-                            stock_fk_ok=stock_fk_ok,
-                        )
-                        conn_stock.commit()
-                        stats["saved_entries"] += len(entries)
-                        stats["processed_dates"] += 1
+                    conn_stock.commit()
+                    stats["processed_dates"] += saved_dates
+                    stats["saved_entries"] += saved_entries
 
-                    except Exception as e:
-                        conn_stock.rollback()
-                        error_msg = f"{stock_code}/{date_yyyymmdd}: {str(e)}"
-                        stats["errors"].append(error_msg)
-                        if len(stats["errors"]) <= 5:
-                            print(f"❌ [배치] 에러: {error_msg}")
-
-                        # 403 에러인 경우 토큰 강제 갱신 시도
-                        if "403" in str(e) or "Forbidden" in str(e):
-                            try:
-                                get_access_token(force_refresh=True)
-                            except Exception:
-                                pass
-
-                        # 에러 발생해도 다음 날짜로 계속 진행
-                        continue
+                except Exception as e:
+                    conn_stock.rollback()
+                    error_msg = f"{stock_code}/{target}: {str(e)}"
+                    stats["errors"].append(error_msg)
+                    print(f"❌ [배치] 에러: {error_msg}")
 
                 stats["processed_stocks"] += 1
                 print(f"✅ [배치] 종목 완료: {idx}/{len(stock_codes)} ({stock_code})")
 
-                # 마지막 종목이 아니면 대기
-                if idx < len(stock_codes):
-                    time.sleep(delay_seconds)
             finally:
                 conn_stock.close()
         
@@ -771,7 +767,7 @@ def get_investor_trade(
         if ping_db():
             api_trade_date = extract_api_trade_date_yyyymmdd(limited_rows)
             if api_trade_date and api_trade_date == date_yyyymmdd:
-                entries, high_price, low_price, close_price = extract_trade_entries(limited_rows)
+                entries, price = extract_trade_entries(limited_rows)
                 try:
                     # 1) 순매수 → TB_TRADE_DAILY, 2) 시세 → TB_TRADE_PRICE
                     db_upsert_trade_daily(
@@ -782,9 +778,7 @@ def get_investor_trade(
                     db_upsert_trade_price(
                         stock_code=stock_code,
                         trade_date_yyyymmdd=api_trade_date,
-                        high_price=high_price,
-                        low_price=low_price,
-                        close_price=close_price,
+                        price=price,
                     )
                 except Exception as e:
                     # 저장 실패해도 조회 응답은 그대로 반환

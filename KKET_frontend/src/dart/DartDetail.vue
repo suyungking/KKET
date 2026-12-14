@@ -4,28 +4,35 @@ import { computed, ref, watch } from 'vue'
 import { useRoute, useRouter } from 'vue-router'
 import DartDetailCharts from './DartDetailCharts.vue'
 import {
-  computePerDenominatorNetIncome,
+  computeTtmNetIncome,
   findPriorYearSameRepr,
   pickHeadlineRow,
+  pickFsRows,
 } from './financialMetrics.js'
 
 const route = useRoute()
+const router = useRouter()
 const corpCode = computed(() => route.params.corpCode)
 const details = ref([])
 /** 백엔드 DartDetailPageDTO.headline (없으면 클라이언트 산출) */
 const headlineKpi = ref(null)
 const error = ref('')
-const router = useRouter()
 /** 거래일 오름차순 · 종가 있는 날만 (전일比용) */
 const dailyCloseSeries = ref([])
-
-const back = () => {
-  router.back()
-}
 
 const stockName = computed(() => {
   return route.query.stockName || details.value[0]?.stockName || ''
 })
+
+const goToSupply = () => {
+  const code = headerStockCode.value
+  if (!code) return
+  const name = stockName.value
+  router.push({
+    path: `/stock/${code}`,
+    query: name ? { stockName: name } : {}
+  })
+}
 
 const headerStockCode = computed(() => {
   const sc = details.value[0]?.stockCode
@@ -74,22 +81,18 @@ const tableViewMode = ref('annual')
 const tableSourceRows = computed(() => {
   const list = details.value
   if (!Array.isArray(list) || !list.length) return []
-  const hasOfs = list.some((r) => r.fsDiv === 'OFS')
-  if (hasOfs) {
-    const ofs = list.filter((r) => r.fsDiv === 'OFS')
-    if (ofs.length) return ofs
-  }
-  return list
+  return pickFsRows(list)
 })
 
 function annualMinusThreeQuarterStandalone(r11, r13, r12, r14) {
   const keys = ['revenue', 'operatingIncome', 'netIncomeParent', 'netIncomeTotal']
   const o = {}
+  const num = (v) => (v == null ? null : toNum(v))
   for (const k of keys) {
-    const a = toNum(r11?.[k])
-    const v13 = toNum(r13?.[k])
-    const v12 = toNum(r12?.[k])
-    const v14 = toNum(r14?.[k])
+    const a = num(r11?.[k])
+    const v13 = num(r13?.[k])
+    const v12 = num(r12?.[k])
+    const v14 = num(r14?.[k])
     o[k] =
       a != null && v13 != null && v12 != null && v14 != null ? a - v13 - v12 - v14 : null
   }
@@ -236,12 +239,7 @@ const quarterTableFlatRowCount = computed(() =>
 const valuationRows = computed(() => {
   const list = details.value
   if (!Array.isArray(list) || !list.length) return []
-  const hasOfs = list.some((r) => r.fsDiv === 'OFS')
-  if (hasOfs) {
-    const ofs = list.filter((r) => r.fsDiv === 'OFS')
-    return ofs.length ? ofs : list
-  }
-  return list
+  return pickFsRows(list)
 })
 
 const headlineRow = computed(() => pickHeadlineRow(valuationRows.value))
@@ -267,9 +265,10 @@ const latestIndicators = computed(() => {
   const netIncome = Number(latest.netIncomeParent ?? latest.netIncomeTotal) || 0
   const revenue = Number(latest.revenue) || 0
 
+  const { value: ttm } = computeTtmNetIncome(valuationRows.value, latest)
   let roe = null
-  if (equity !== 0) {
-    roe = (netIncome * 100) / equity
+  if (equity !== 0 && ttm != null) {
+    roe = (ttm * 100) / equity
   }
 
   let debtRatio = null
@@ -307,16 +306,14 @@ const valuation = computed(() => {
   }
 
   const pbrRow = pickHeadlineRow(rows)
-  const maxYear = String(Math.max(...rows.map((r) => Number(r.bsnsYear))))
-  const yearRows = rows.filter((r) => r.bsnsYear === maxYear)
-  const { value: perNetIncome, note: perNetNote } = computePerDenominatorNetIncome(yearRows)
+  const { value: perNetIncome, note: perNetNote } = computeTtmNetIncome(rows, pbrRow)
 
   const close = toNum(pbrRow?.latestClosePrice)
   const shares = toNum(pbrRow?.istcTotqy)
   const equity = toNum(pbrRow?.totalEquity) || 0
 
   const basis = pbrRow
-    ? `PBR 자본: ${pbrRow.bsnsYear} 헤드라인 ${pbrRow.reprtCode}(${pbrRow.fsDiv}) · PER 순이익: ${maxYear}년 ${perNetNote}`
+    ? `PBR 자본: ${pbrRow.bsnsYear} 헤드라인 ${pbrRow.reprtCode}(${pbrRow.fsDiv}) · PER 순이익: ${perNetNote}`
     : ''
 
   let per = null
@@ -336,7 +333,7 @@ const valuation = computed(() => {
   } else {
     const cap = close * shares
     if (perNetIncome == null) {
-      perHint = '순이익 산출 불가'
+      perHint = '최근 4분기 순이익 없음'
     } else if (perNetIncome === 0) {
       perHint = '순이익 0 — PER 산출 불가'
     } else {
@@ -352,34 +349,19 @@ const valuation = computed(() => {
   return { per, pbr, perHint, pbrHint, basis }
 })
 
-/** API 미수급 시 EPS (PER 분모 순이익 ÷ 헤드라인 발행주식수) */
-const clientEps = computed(() => {
-  const rows = valuationRows.value
-  if (!rows.length) return null
-  const years = rows.map((r) => Number(r.bsnsYear)).filter((y) => Number.isFinite(y))
-  if (!years.length) return null
-  const maxY = Math.max(...years)
-  const yearRows = rows.filter((r) => Number(r.bsnsYear) === maxY)
-  const { value: net } = computePerDenominatorNetIncome(yearRows)
-  const h = pickHeadlineRow(rows)
-  const sh = toNum(h?.istcTotqy)
-  if (net == null || sh == null || sh <= 0) return null
-  return net / sh
-})
+/** API 미수급 시 EPS (최근 4분기 순이익 ÷ 헤드라인 발행주식수) */
+const epsAt = (row) => {
+  const { value: net } = computeTtmNetIncome(valuationRows.value, row)
+  const shares = toNum(row?.istcTotqy)
+  return net == null || shares == null || shares <= 0 ? null : net / shares
+}
+
+const clientEps = computed(() => epsAt(headlineRow.value))
 
 const clientEpsYoy = computed(() => {
   const cur = clientEps.value
-  const h = headlineRow.value
-  if (cur == null || !h) return null
-  const py = Number(h.bsnsYear) - 1
-  if (!Number.isFinite(py)) return null
-  const rows = valuationRows.value.filter((r) => Number(r.bsnsYear) === py)
-  const { value: prevDen } = computePerDenominatorNetIncome(rows)
-  const ph = pickHeadlineRow(rows)
-  const ps = toNum(ph?.istcTotqy)
-  if (prevDen == null || ps == null || ps <= 0) return null
-  const prevEps = prevDen / ps
-  if (Math.abs(prevEps) < 1e-9) return null
+  const prevEps = epsAt(priorYearSameReprRow.value)
+  if (cur == null || prevEps == null || Math.abs(prevEps) < 1e-9) return null
   return ((cur - prevEps) / Math.abs(prevEps)) * 100
 })
 
@@ -408,9 +390,9 @@ const priorYearRoePercent = computed(() => {
   const p = priorYearSameReprRow.value
   if (!p) return null
   const equity = Number(p.totalEquity) || 0
-  const netIncome = Number(p.netIncomeParent ?? p.netIncomeTotal) || 0
-  if (equity === 0) return null
-  return (netIncome * 100) / equity
+  const { value: ttm } = computeTtmNetIncome(valuationRows.value, p)
+  if (equity === 0 || ttm == null) return null
+  return (ttm * 100) / equity
 })
 
 const roeYoyChangePercent = computed(() => {
@@ -446,22 +428,17 @@ const perPbrDodPercent = computed(() => {
   if (!rows.length || shares == null || shares <= 0 || equity === 0) {
     return { per: null, pbr: null }
   }
-  const years = rows.map((r) => Number(r.bsnsYear)).filter((y) => Number.isFinite(y))
-  if (!years.length) return { per: null, pbr: null }
-  const maxYear = String(Math.max(...years))
-  const yearRows = rows.filter((r) => r.bsnsYear === maxYear)
-  const { value: perNetIncome } = computePerDenominatorNetIncome(yearRows)
-  if (perNetIncome == null || perNetIncome === 0) return { per: null, pbr: null }
+  const { value: perNetIncome } = computeTtmNetIncome(rows, pbrRow)
   const capPrev = t.prev * shares
   const capCur = t.cur * shares
-  const perPrev = capPrev / perNetIncome
-  const perCur = capCur / perNetIncome
+  const hasPer = perNetIncome != null && perNetIncome !== 0
+  const perPrev = hasPer ? capPrev / perNetIncome : null
+  const perCur = hasPer ? capCur / perNetIncome : null
   const pbrPrev = capPrev / equity
   const pbrCur = capCur / equity
-  if (!Number.isFinite(perPrev) || Math.abs(perPrev) < 1e-9) return { per: null, pbr: null }
   if (!Number.isFinite(pbrPrev) || Math.abs(pbrPrev) < 1e-9) return { per: null, pbr: null }
   return {
-    per: ((perCur - perPrev) / Math.abs(perPrev)) * 100,
+    per: hasPer ? ((perCur - perPrev) / Math.abs(perPrev)) * 100 : null,
     pbr: ((pbrCur - pbrPrev) / Math.abs(pbrPrev)) * 100,
   }
 })
@@ -475,6 +452,8 @@ const chartCapWon = computed(() => {
   return c * s
 })
 
+const QUARTER_CODES = { '1분기': '11013', '2분기': '11012', '3분기': '11014' }
+
 const financialChartSeries = computed(() => {
   const cap = chartCapWon.value
 
@@ -486,7 +465,13 @@ const financialChartSeries = computed(() => {
     let roe = null
     let pbr = null
     if (eq !== 0) {
-      if (netIncome != null) roe = (netIncome * 100) / eq
+      // 분기 시점도 연간과 비교할 수 있게 최근 4분기 순이익 사용
+      const code = QUARTER_CODES[r.periodLabel] ?? '11011'
+      const { value: ttm } = computeTtmNetIncome(valuationRows.value, {
+        bsnsYear: r.bsnsYear,
+        reprtCode: code,
+      })
+      if (ttm != null) roe = (ttm * 100) / eq
       if (cap != null && cap > 0) pbr = cap / eq
     }
     return { label, revenue, operatingIncome, netIncome, roe, pbr }
@@ -682,9 +667,6 @@ watch(corpCode, fetchDetail, { immediate: true })
 <template>
   <div class="dart-page dart-page--light">
     <div class="dart-page__inner">
-      <button type="button" class="btn-back" @click="back">
-        ← 뒤로가기
-      </button>
 
       <header class="card card--header">
         <div class="header-main">
@@ -694,6 +676,15 @@ watch(corpCode, fetchDetail, { immediate: true })
               <template v-if="headerMarketLabel">{{ headerMarketLabel }} </template>
               <span class="header-market-line__code">{{ headerStockCode }}</span>
             </p>
+            <button
+              v-if="headerStockCode && !error"
+              type="button"
+              class="btn-supply-link"
+              aria-label="일별 수급 현황으로 이동"
+              @click="goToSupply"
+            >
+              수급 보기
+            </button>
           </div>
         </div>
         <div class="header-aside">
@@ -758,7 +749,7 @@ watch(corpCode, fetchDetail, { immediate: true })
             >
               {{ formatDeltaPercent(dashKpi.epsYoyPercent) }} <span class="kpi-card__deltalabel">전년比</span>
             </span>
-            <span v-else class="kpi-card__hint">순이익(PER분모) ÷ 발행주식총수</span>
+            <span v-else class="kpi-card__hint">최근 4분기 순이익 ÷ 발행주식총수</span>
           </div>
           <div class="kpi-card">
             <span class="kpi-card__label">PER</span>
@@ -772,7 +763,7 @@ watch(corpCode, fetchDetail, { immediate: true })
                 {{ formatDeltaPercent(dashKpi.perDodPercent) }}
                 <span class="kpi-card__deltalabel">전일比</span>
               </span>
-              <span class="kpi-card__hint">시총 ÷ 순이익</span>
+              <span class="kpi-card__hint">시총 ÷ 최근 4분기 순이익</span>
             </template>
             <template v-else>
               <span class="kpi-card__value kpi-card__value--muted">—</span>
@@ -814,7 +805,7 @@ watch(corpCode, fetchDetail, { immediate: true })
               {{ formatDeltaPercent(dashKpi.roeYoyPercent) }}
               <span class="kpi-card__deltalabel">전년比</span>
             </span>
-            <span class="kpi-card__hint">당기순이익 ÷ 자본 · 공시는 일별 변동 없음</span>
+            <span class="kpi-card__hint">최근 4분기 순이익 ÷ 자본 · 공시는 일별 변동 없음</span>
           </div>
           <div class="kpi-card">
             <span class="kpi-card__label">부채비율</span>
@@ -1012,8 +1003,8 @@ watch(corpCode, fetchDetail, { immediate: true })
   min-height: 100vh;
   width: 100%;
   text-align: left;
-  background: #f0f2f5;
-  color: #0f172a;
+  background: #121214;
+  color: #f4f4f5;
 }
 
 .dart-page__inner {
@@ -1026,8 +1017,8 @@ watch(corpCode, fetchDetail, { immediate: true })
 }
 
 .card {
-  background: #fff;
-  border: 1px solid #e2e8f0;
+  background: #1b1b1f;
+  border: 1px solid #2e2e34;
   border-radius: 0.75rem;
   box-shadow: 0 1px 3px rgba(15, 23, 42, 0.06);
 }
@@ -1056,6 +1047,24 @@ watch(corpCode, fetchDetail, { immediate: true })
   align-items: center;
 }
 
+.btn-supply-link {
+  align-self: flex-start;
+  margin-top: 0.65rem;
+  padding: 0.45rem 0.85rem;
+  font-size: 0.8125rem;
+  font-weight: 600;
+  color: #93c5fd;
+  background: #1d2a44;
+  border: 1px solid #2b4573;
+  border-radius: 0.5rem;
+  cursor: pointer;
+}
+
+.btn-supply-link:hover {
+  background: #24375c;
+  border-color: #3b5f9e;
+}
+
 .header-title-stack {
   display: flex;
   flex-direction: column;
@@ -1067,14 +1076,14 @@ watch(corpCode, fetchDetail, { immediate: true })
   margin: 0;
   font-size: 0.875rem;
   font-weight: 500;
-  color: #64748b;
+  color: #9a9aa3;
 }
 
 .header-market-line__code {
   margin-left: 0.4rem;
   font-family: ui-monospace, SFMono-Regular, Menlo, Monaco, Consolas, monospace;
   font-size: 0.875rem;
-  color: #334155;
+  color: #d4d4d8;
   font-weight: 600;
 }
 
@@ -1115,7 +1124,7 @@ watch(corpCode, fetchDetail, { immediate: true })
   font-size: 1.75rem;
   font-weight: 700;
   letter-spacing: -0.02em;
-  color: #0f172a;
+  color: #f4f4f5;
 }
 
 .header-price__delta {
@@ -1126,11 +1135,11 @@ watch(corpCode, fetchDetail, { immediate: true })
 .header-mcap {
   margin: 0.35rem 0 0;
   font-size: 0.8125rem;
-  color: #64748b;
+  color: #9a9aa3;
 }
 
 .header-mcap__val {
-  color: #334155;
+  color: #d4d4d8;
   font-weight: 600;
 }
 
@@ -1140,7 +1149,7 @@ watch(corpCode, fetchDetail, { immediate: true })
   font-weight: 700;
   letter-spacing: -0.02em;
   line-height: 1.15;
-  color: #0f172a;
+  color: #f4f4f5;
 }
 
 @media (min-width: 640px) {
@@ -1166,16 +1175,16 @@ watch(corpCode, fetchDetail, { immediate: true })
 .pill-toggle {
   display: inline-flex;
   padding: 0.2rem;
-  background: #f1f5f9;
+  background: #2a2a30;
   border-radius: 9999px;
-  border: 1px solid #e2e8f0;
+  border: 1px solid #2e2e34;
 }
 
 .pill-toggle__btn {
   padding: 0.45rem 1.1rem;
   font-size: 0.8125rem;
   font-weight: 600;
-  color: #64748b;
+  color: #9a9aa3;
   background: transparent;
   border: none;
   border-radius: 9999px;
@@ -1184,7 +1193,7 @@ watch(corpCode, fetchDetail, { immediate: true })
 }
 
 .pill-toggle__btn:hover {
-  color: #334155;
+  color: #d4d4d8;
 }
 
 .pill-toggle__btn--active {
@@ -1196,36 +1205,17 @@ watch(corpCode, fetchDetail, { immediate: true })
 .card--alert {
   margin-bottom: 1rem;
   padding: 1rem 1.25rem;
-  border-color: #fecaca;
-  background: #fef2f2;
+  border-color: #6b2b31;
+  background: #3a1d20;
 }
 
 .card--alert__text {
   margin: 0;
   font-size: 0.875rem;
-  color: #b91c1c;
+  color: #f87171;
 }
 
-.btn-back {
-  display: inline-flex;
-  align-items: center;
-  margin-bottom: 1rem;
-  padding: 0.5rem 0.9rem;
-  font-size: 0.8125rem;
-  font-weight: 600;
-  color: #475569;
-  background: #fff;
-  border: 1px solid #e2e8f0;
-  border-radius: 0.5rem;
-  cursor: pointer;
-  transition: background 0.15s ease, border-color 0.15s ease, color 0.15s ease;
-}
 
-.btn-back:hover {
-  background: #f8fafc;
-  border-color: #cbd5e1;
-  color: #0f172a;
-}
 
 .card--indicators {
   padding: 1.25rem 1.5rem 1.5rem;
@@ -1240,7 +1230,7 @@ watch(corpCode, fetchDetail, { immediate: true })
   margin: 0 0 0.5rem;
   font-size: 1.125rem;
   font-weight: 700;
-  color: #0f172a;
+  color: #f4f4f5;
 }
 
 .section-title--sm {
@@ -1265,8 +1255,8 @@ watch(corpCode, fetchDetail, { immediate: true })
   flex-direction: column;
   gap: 0.35rem;
   padding: 1rem 1.1rem;
-  background: #f8fafc;
-  border: 1px solid #e2e8f0;
+  background: #232328;
+  border: 1px solid #2e2e34;
   border-radius: 0.75rem;
   transition: transform 0.2s ease, box-shadow 0.2s ease, border-color 0.2s ease;
 }
@@ -1274,7 +1264,7 @@ watch(corpCode, fetchDetail, { immediate: true })
 .kpi-card:hover {
   transform: translateY(-2px);
   box-shadow: 0 8px 20px rgba(15, 23, 42, 0.08);
-  border-color: #cbd5e1;
+  border-color: #3f3f46;
 }
 
 .kpi-card__label {
@@ -1282,25 +1272,25 @@ watch(corpCode, fetchDetail, { immediate: true })
   font-weight: 700;
   letter-spacing: 0.06em;
   text-transform: uppercase;
-  color: #64748b;
+  color: #9a9aa3;
 }
 
 .kpi-card__value {
   font-size: 1.25rem;
   font-weight: 700;
   letter-spacing: -0.02em;
-  color: #0f172a;
+  color: #f4f4f5;
   line-height: 1.2;
 }
 
 .kpi-card__value--muted {
   font-size: 1.05rem;
   font-weight: 600;
-  color: #64748b;
+  color: #9a9aa3;
 }
 
 .kpi-card__value--neg {
-  color: #dc2626;
+  color: #f87171;
 }
 
 .kpi-card__delta {
@@ -1310,38 +1300,38 @@ watch(corpCode, fetchDetail, { immediate: true })
 
 .kpi-card__deltalabel {
   font-weight: 500;
-  color: #64748b;
+  color: #9a9aa3;
   margin-left: 0.15rem;
 }
 
 .delta--up {
-  color: #dc2626;
+  color: #f87171;
 }
 
 .delta--down {
-  color: #2563eb;
+  color: #60a5fa;
 }
 
 .delta--muted {
-  color: #64748b;
+  color: #9a9aa3;
 }
 
 .delta-price--up {
-  color: #dc2626;
+  color: #f87171;
 }
 
 .delta-price--down {
-  color: #2563eb;
+  color: #60a5fa;
 }
 
 .delta-price--muted {
-  color: #64748b;
+  color: #9a9aa3;
 }
 
 .kpi-card__hint {
   font-size: 0.625rem;
   line-height: 1.35;
-  color: #64748b;
+  color: #9a9aa3;
 }
 
 .card--table {
@@ -1357,8 +1347,8 @@ watch(corpCode, fetchDetail, { immediate: true })
   justify-content: space-between;
   gap: 0.5rem 1rem;
   padding: 1rem 1.25rem;
-  border-bottom: 1px solid #e5e7eb;
-  background: #fff;
+  border-bottom: 1px solid #2e2e34;
+  background: #1b1b1f;
 }
 
 .table-card-head .section-title {
@@ -1368,7 +1358,7 @@ watch(corpCode, fetchDetail, { immediate: true })
 .table-card-head__unit {
   font-size: 0.8125rem;
   font-weight: 600;
-  color: #6b7280;
+  color: #9a9aa3;
 }
 
 .table-scroll {
@@ -1387,9 +1377,9 @@ watch(corpCode, fetchDetail, { immediate: true })
   padding: 0.7rem 0.85rem;
   font-weight: 600;
   white-space: nowrap;
-  background: #fff;
-  color: #111827;
-  border-bottom: 1px solid #e5e7eb;
+  background: #1b1b1f;
+  color: #f4f4f5;
+  border-bottom: 1px solid #2e2e34;
 }
 
 .fin-table__th--text {
@@ -1412,7 +1402,7 @@ watch(corpCode, fetchDetail, { immediate: true })
 }
 
 .fin-table__tr {
-  background: #fff;
+  background: #1b1b1f;
 }
 
 .fin-table__tr--latest .fin-table__td:first-child {
@@ -1428,39 +1418,39 @@ watch(corpCode, fetchDetail, { immediate: true })
   font-weight: 700;
   font-size: 0.75rem;
   text-align: left;
-  color: #111827;
-  background: #f5f5f5;
-  border-top: 1px solid #e5e7eb;
-  border-bottom: 1px solid #e5e7eb;
+  color: #f4f4f5;
+  background: #2a2a30;
+  border-top: 1px solid #2e2e34;
+  border-bottom: 1px solid #2e2e34;
 }
 
 .fin-table__td {
   padding: 0.7rem 0.85rem;
-  border-bottom: 1px solid #e5e7eb;
+  border-bottom: 1px solid #2e2e34;
   vertical-align: middle;
 }
 
 .fin-table__td--text {
   text-align: left;
-  color: #4b5563;
+  color: #b4b4bc;
   font-weight: 500;
 }
 
 .fin-table__td--num {
   text-align: right;
   font-variant-numeric: tabular-nums;
-  color: #0f172a;
+  color: #f4f4f5;
   font-weight: 500;
 }
 
 .fin-table__td--empty {
   text-align: center;
-  color: #6b7280;
+  color: #9a9aa3;
   padding: 1.5rem 1rem;
 }
 
 .fin-table__neg {
-  color: #dc2626;
+  color: #f87171;
   font-weight: 600;
 }
 
@@ -1474,16 +1464,16 @@ watch(corpCode, fetchDetail, { immediate: true })
   padding: 0.55rem 1.25rem;
   font-size: 0.8125rem;
   font-weight: 600;
-  color: #334155;
-  background: #fff;
-  border: 1px solid #e2e8f0;
+  color: #d4d4d8;
+  background: #1b1b1f;
+  border: 1px solid #2e2e34;
   border-radius: 9999px;
   cursor: pointer;
   transition: background 0.15s ease, border-color 0.15s ease, transform 0.15s ease;
 }
 
 .btn-load-more:hover {
-  background: #f8fafc;
+  background: #232328;
   border-color: #2563eb;
   transform: translateY(-1px);
 }

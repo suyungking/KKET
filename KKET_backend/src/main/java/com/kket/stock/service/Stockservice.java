@@ -16,6 +16,7 @@ import com.kket.stock.DTO.PensionTopBuysResponseDTO;
 import com.kket.stock.DTO.PensionTopBuyDTO;
 import com.kket.stock.DTO.StockDailyResponseDTO;
 import com.kket.stock.DTO.StockDTO;
+import com.kket.stock.DTO.TradeValueTopDTO;
 
 import lombok.RequiredArgsConstructor;
 
@@ -79,6 +80,11 @@ public class Stockservice {
         response.setEndDate(resolvedEndDate);
         response.setRows(stockDAO.selectDailyDetails(params));
         return response;
+    }
+
+    /** 시세가 있는 최신 거래일의 거래대금 상위 종목 */
+    public List<TradeValueTopDTO> getTradeValueTop(int limit) {
+        return stockDAO.selectTradeValueTop(Math.min(Math.max(limit, 1), 50));
     }
 
     /** 전 종목 합산: 해당 일자 투자자유형별 순매수 중 양(매수)·음(매도) 절대합 */

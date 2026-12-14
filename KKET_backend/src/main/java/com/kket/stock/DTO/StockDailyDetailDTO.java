@@ -12,4 +12,7 @@ public class StockDailyDetailDTO {
     private Long highPrice;
     private Long lowPrice;
     private Long closePrice;
+    private Long openPrice;
+    private Long volume;
+    private Long tradeValue;
 }

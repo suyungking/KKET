@@ -24,6 +24,11 @@ CREATE TABLE `TB_TRADE_PRICE` (
   `high_price` bigint(20) DEFAULT NULL COMMENT '당일 최고가',
   `low_price` bigint(20) DEFAULT NULL COMMENT '당일 최저가',
   `close_price` bigint(20) DEFAULT NULL COMMENT '당일 종가',
+  `open_price` bigint(20) DEFAULT NULL COMMENT '당일 시가',
+  `volume` bigint(20) DEFAULT NULL COMMENT '누적 거래량(주)',
+  `trade_value` bigint(20) DEFAULT NULL COMMENT '누적 거래대금(원)',
+  `price_change` bigint(20) DEFAULT NULL COMMENT '전일대비(원)',
+  `change_rate` decimal(10,2) DEFAULT NULL COMMENT '등락률(%)',
   PRIMARY KEY (`stock_code`,`trade_date`),
   KEY `idx_trade_price_date` (`trade_date`),
   CONSTRAINT `fk_trade_price_stock` FOREIGN KEY (`stock_code`) REFERENCES `TB_STOCK` (`stock_code`) ON UPDATE CASCADE

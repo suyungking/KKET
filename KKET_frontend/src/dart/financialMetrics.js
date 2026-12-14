@@ -1,28 +1,44 @@
 /**
  * DART 재무지표 공통 규칙 (DartDetail.vue · dartMapper.xml 과 동일한 개념)
- * EPS = computePerDenominatorNetIncome(최대사업연도 행) ÷ 헤드라인 행 istc_totqy (원/주).
+ * EPS = computeTtmNetIncome(헤드라인) ÷ 헤드라인 행 istc_totqy (원/주).
  *
  * [reprtCode 우선순위] 같은 사업연도 안에서 '가장 최신에 가까운' 공시 한 줄을 고를 때:
  *   11011(사업보고) > 11014(3분기) > 11012(반기) > 11013(1분기)
  *   문자열 MAX(reprt_code) 금지 — 11014가 11011보다 앞서 선택되는 오류 방지.
  *
- * [OFS/CFS] 목록에 OFS(별도) 행이 하나라도 있으면 별도만 사용, 없으면 연결(CFS 등) 전부 사용.
+ * [OFS/CFS] 한 종류만 사용: 가장 최신 공시가 있는 쪽, 최신 시점이 같으면 별도(OFS). (pickFsRows)
  *   SQL 조건검색(TB_DART_SUMMARY)에서도 동일.
  *
  * [성장률] 전년도 같은 reprt_code 행과만 비교 (예: 2024·11014 vs 2023·11014).
  *   전년에 동일 코드가 없으면 성장률 null.
  *
- * [PER 분모] 해당 사업연도 안에서: 11011 당기순이익 우선, 없으면 11013·11012·11014 중
- *   값이 있는 분기 net_income만 합산(단독 분기값 가정 — 누적이면 DART/ETL에서 역산 후 저장 권장).
+ * [PER·ROE 순이익] 최근 4분기 합 (computeTtmNetIncome).
  *
  * [PBR·ROE·부채비율] '헤드라인' 공시 1행: 최대 사업연도 + 위 reprt 우선순위 1위.
- *   PBR = 시총 / total_equity(헤드라인). ROE = 헤드라인 net_income_parent / total_equity * 100.
+ *   PBR = 시총 / total_equity(헤드라인). ROE = 최근 4분기 순이익 / total_equity * 100.
  *   지배기업소유주지분 컬럼 생기면 아래 PBR_EQUITY_FIELD만 교체하면 됨.
  */
 export const REPRT_PRIORITY = Object.freeze(['11011', '11014', '11012', '11013'])
 
 /** 향후 PBR 분모를 지배지분으로 바꿀 때 사용할 키 (현재는 totalEquity) */
 export const PBR_EQUITY_FIELD = 'totalEquity'
+
+/** 연결/별도 중 한 종류의 행만 반환: 최신 공시가 있는 쪽, 같으면 OFS */
+export function pickFsRows(list) {
+  const periodKey = (r) => {
+    const i = REPRT_PRIORITY.indexOf(String(r.reprtCode))
+    const rank = i < 0 ? 0 : REPRT_PRIORITY.length - i
+    return Number(r.bsnsYear) * 10 + rank
+  }
+  let best = null
+  for (const r of list) {
+    const key = periodKey(r)
+    if (!best || key > best.key || (key === best.key && r.fsDiv === 'OFS')) {
+      best = { key, fsDiv: r.fsDiv }
+    }
+  }
+  return best ? list.filter((r) => r.fsDiv === best.fsDiv) : []
+}
 
 export function toNum(v) {
   const n = Number(v)
@@ -52,36 +68,41 @@ export function pickHeadlineRow(rows) {
 }
 
 /**
- * PER 분모 순이익(지배기업 귀속) — 프론트/SQL 동일 규칙
+ * target 공시 시점의 '최근 4분기 순이익' — 프론트/SQL 동일 규칙.
+ * 사업보고(11011)면 그 연간 값, 분기면 전년 연간 + 올해 누적 분기 - 전년 같은 분기(분기값은 3개월치).
+ * 필요한 공시가 하나라도 없으면 null. 지배지분이 전부 있으면 지배지분, 아니면 전체 순이익.
+ * @param rows 한 종류 fsDiv 행 (pickFsRows 결과)
+ * @param target { bsnsYear, reprtCode }
  * @returns {{ value: number|null, note: string }}
  */
-export function computePerDenominatorNetIncome(rowsSameYear) {
-  const by = (code) => rowsSameYear.find((r) => String(r.reprtCode) === code)
+export function computeTtmNetIncome(rows, target) {
+  if (!target) return { value: null, note: '공시 없음' }
+  const year = Number(target.bsnsYear)
+  const code = String(target.reprtCode)
+  const find = (y, c) => rows.find((r) => Number(r.bsnsYear) === y && String(r.reprtCode) === c)
 
-  const r11 = by('11011')
-  const ni11 = r11 != null ? toNum(r11.netIncomeParent ?? r11.netIncomeTotal) : null
-  if (ni11 != null) {
-    return { value: ni11, note: '11011 연간 지배기업 귀속 당기순이익' }
+  let terms
+  let note
+  if (code === '11011') {
+    terms = [[find(year, code), 1]]
+    note = `${year}년 연간`
+  } else {
+    const quarters = ['11013', '11012', '11014']
+    const k = quarters.indexOf(code) + 1
+    if (!k) return { value: null, note: '알 수 없는 공시 코드' }
+    terms = [[find(year - 1, '11011'), 1]]
+    for (const q of quarters.slice(0, k)) {
+      terms.push([find(year, q), 1], [find(year - 1, q), -1])
+    }
+    note = `최근 4분기 합 (${year}년 ${k}분기까지)`
   }
 
-  const r13 = by('11013')
-  const r12 = by('11012')
-  const r14 = by('11014')
-  const n13 = r13 != null ? toNum(r13.netIncomeParent ?? r13.netIncomeTotal) : null
-  const n12 = r12 != null ? toNum(r12.netIncomeParent ?? r12.netIncomeTotal) : null
-  const n14 = r14 != null ? toNum(r14.netIncomeParent ?? r14.netIncomeTotal) : null
-
-  const hasAny = n13 != null || n12 != null || n14 != null
-  if (!hasAny) {
-    return { value: null, note: '해당 연도 분기·연간 순이익 없음' }
+  for (const key of ['netIncomeParent', 'netIncomeTotal']) {
+    if (terms.every(([row]) => row?.[key] != null)) {
+      return { value: terms.reduce((sum, [row, sign]) => sum + sign * Number(row[key]), 0), note }
+    }
   }
-
-  const sum = (n13 != null ? n13 : 0) + (n12 != null ? n12 : 0) + (n14 != null ? n14 : 0)
-  const parts = []
-  if (n13 != null) parts.push('1Q')
-  if (n12 != null) parts.push('2Q')
-  if (n14 != null) parts.push('3Q')
-  return { value: sum, note: `11011 미공시 — ${parts.join('+')} 공시 단독 합` }
+  return { value: null, note: '최근 4분기 공시가 모두 있지 않음' }
 }
 
 /**

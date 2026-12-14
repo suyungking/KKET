@@ -142,16 +142,6 @@ watch(
   <section class="sd-page">
     <div class="sd-inner">
       <header class="sd-hero">
-        <div class="sd-hero-top">
-          <button
-            type="button"
-            class="sd-back-home"
-            aria-label="홈 대시보드로 이동"
-            @click="router.push({ name: 'home' })"
-          >
-            ← 이전
-          </button>
-        </div>
         <h1 class="sd-title">일별 수급 종목</h1>
         <p class="sd-sub">
           종목을 선택하면 기간별 수급 지표를 조회할 수 있습니다.
@@ -269,8 +259,8 @@ watch(
 <style scoped>
 .sd-page {
   min-height: 100vh;
-  background: #f0f2f5;
-  color: #1a1d24;
+  background: #121214;
+  color: #f4f4f5;
   padding: clamp(1.5rem, 4vw, 2.75rem) clamp(1rem, 3vw, 1.5rem) 3rem;
   box-sizing: border-box;
 }
@@ -290,43 +280,21 @@ watch(
   margin-bottom: 0.85rem;
 }
 
-.sd-back-home {
-  display: inline-flex;
-  align-items: center;
-  padding: 0.45rem 0.9rem;
-  font-size: 0.8125rem;
-  font-weight: 600;
-  color: #374151;
-  background: #fff;
-  border: 1px solid #e5e7eb;
-  border-radius: 0.5rem;
-  cursor: pointer;
-  box-shadow: 0 1px 2px rgba(15, 23, 42, 0.05);
-  transition:
-    background 0.12s ease,
-    border-color 0.12s ease,
-    color 0.12s ease;
-}
 
-.sd-back-home:hover {
-  background: #f9fafb;
-  border-color: #d1d5db;
-  color: #111827;
-}
 
 .sd-title {
   margin: 0 0 0.5rem;
   font-size: clamp(1.65rem, 4vw, 2.125rem);
   font-weight: 800;
   letter-spacing: -0.03em;
-  color: #111827;
+  color: #f4f4f5;
 }
 
 .sd-sub {
   margin: 0 0 1.75rem;
   font-size: 0.9375rem;
   line-height: 1.55;
-  color: #6b7280;
+  color: #9a9aa3;
   max-width: 28rem;
   margin-left: auto;
   margin-right: auto;
@@ -337,7 +305,7 @@ watch(
   align-items: stretch;
   max-width: 36rem;
   margin: 0 auto;
-  background: #fff;
+  background: #1b1b1f;
   border-radius: 9999px;
   box-shadow: 0 4px 24px rgba(15, 23, 42, 0.06);
   border: 1px solid rgba(148, 163, 184, 0.25);
@@ -349,7 +317,7 @@ watch(
 .sd-search-icon {
   display: flex;
   align-items: center;
-  color: #9ca3af;
+  color: #7c7c86;
   flex-shrink: 0;
 }
 
@@ -359,13 +327,13 @@ watch(
   border: none;
   outline: none;
   font-size: 0.9375rem;
-  color: #111827;
+  color: #f4f4f5;
   background: transparent;
   padding: 0.65rem 0.25rem;
 }
 
 .sd-search-input::placeholder {
-  color: #9ca3af;
+  color: #7c7c86;
 }
 
 .sd-search-btn {
@@ -390,7 +358,7 @@ watch(
 }
 
 .sd-table-card {
-  background: #fff;
+  background: #1b1b1f;
   border-radius: 1rem;
   border: 1px solid rgba(148, 163, 184, 0.2);
   box-shadow: 0 8px 32px rgba(15, 23, 42, 0.06);
@@ -404,31 +372,31 @@ watch(
   justify-content: flex-end;
   gap: 0.75rem 1rem;
   padding: 0.85rem 1.25rem;
-  background: #fafbfc;
-  border-bottom: 1px solid #e5e7eb;
+  background: #232328;
+  border-bottom: 1px solid #2e2e34;
 }
 
 .sd-stat {
   font-size: 0.8125rem;
-  color: #6b7280;
+  color: #9a9aa3;
 }
 
 .sd-stat strong {
-  color: #111827;
+  color: #f4f4f5;
   font-weight: 700;
 }
 
 .sd-stat__sep {
   margin: 0 0.35rem;
-  color: #d1d5db;
+  color: #52525b;
 }
 
 .sd-error {
   margin: 1rem 1.25rem;
   padding: 0.75rem 1rem;
   border-radius: 0.5rem;
-  background: #fef2f2;
-  color: #b91c1c;
+  background: #3a1d20;
+  color: #f87171;
   font-size: 0.875rem;
 }
 
@@ -456,8 +424,8 @@ watch(
   font-size: 0.8125rem;
   letter-spacing: 0.02em;
   color: #fff;
-  background: #2c3e50;
-  border-bottom: 2px solid #243342;
+  background: #26262c;
+  border-bottom: 2px solid #2e2e34;
   white-space: nowrap;
 }
 
@@ -472,22 +440,22 @@ watch(
 .sd-td {
   padding: 0.85rem 1rem;
   text-align: center;
-  border-bottom: 1px solid #e5e7eb;
+  border-bottom: 1px solid #2e2e34;
   vertical-align: middle;
-  color: #374151;
+  color: #d4d4d8;
 }
 
 .sd-tr:nth-child(even) .sd-td {
-  background: #f9fafb;
+  background: #232328;
 }
 
 .sd-tr:hover .sd-td {
-  background: #f3f4f6;
+  background: #2a2a30;
 }
 
 .sd-td--num {
   font-variant-numeric: tabular-nums;
-  color: #6b7280;
+  color: #9a9aa3;
   font-weight: 500;
 }
 
@@ -498,7 +466,7 @@ watch(
 .sd-td--info,
 .sd-td--empty {
   padding: 2rem 1rem !important;
-  color: #6b7280;
+  color: #9a9aa3;
 }
 
 .sd-badge {
@@ -512,15 +480,15 @@ watch(
 
 .sd-badge--code {
   font-family: ui-monospace, SFMono-Regular, Menlo, Monaco, Consolas, monospace;
-  background: #f3f4f6;
-  color: #374151;
-  border: 1px solid #e5e7eb;
+  background: #2a2a30;
+  color: #d4d4d8;
+  border: 1px solid #2e2e34;
 }
 
 .sd-badge--market {
-  background: #eef2ff;
-  color: #4338ca;
-  border: 1px solid #c7d2fe;
+  background: #25254a;
+  color: #a5b4fc;
+  border: 1px solid #3a3a70;
 }
 
 .sd-name-link {
@@ -530,7 +498,7 @@ watch(
   background: none;
   font: inherit;
   font-weight: 600;
-  color: #2563eb;
+  color: #60a5fa;
   cursor: pointer;
   text-align: center;
   display: inline-block;
@@ -539,7 +507,7 @@ watch(
 
 .sd-name-link:hover {
   text-decoration: underline;
-  color: #1d4ed8;
+  color: #93c5fd;
 }
 
 .sd-pagination {
@@ -549,8 +517,8 @@ watch(
   justify-content: center;
   gap: 0.4rem;
   padding: 1.15rem 1rem 1.35rem;
-  border-top: 1px solid #e5e7eb;
-  background: #fafbfc;
+  border-top: 1px solid #2e2e34;
+  background: #232328;
 }
 
 .sd-page-btn {
@@ -559,9 +527,9 @@ watch(
   font-size: 0.8125rem;
   font-weight: 600;
   /* 전역 button 스타일 등에 묻히지 않도록 명시 */
-  color: #111827;
-  background: #fff;
-  border: 1px solid #d1d5db;
+  color: #f4f4f5;
+  background: #1b1b1f;
+  border: 1px solid #3f3f46;
   border-radius: 0.4rem;
   cursor: pointer;
   appearance: none;
@@ -573,21 +541,21 @@ watch(
 }
 
 .sd-page-btn:hover:not(:disabled):not(.sd-page-btn--active) {
-  border-color: #9ca3af;
-  background: #f9fafb;
-  color: #111827;
+  border-color: #63636b;
+  background: #232328;
+  color: #f4f4f5;
 }
 
 .sd-page-btn:focus-visible:not(.sd-page-btn--active) {
   outline: 2px solid #2563eb;
   outline-offset: 2px;
-  color: #111827;
+  color: #f4f4f5;
 }
 
 .sd-page-btn:disabled {
-  color: #9ca3af;
-  background: #f3f4f6;
-  border-color: #e5e7eb;
+  color: #7c7c86;
+  background: #2a2a30;
+  border-color: #2e2e34;
   cursor: not-allowed;
   opacity: 1;
 }

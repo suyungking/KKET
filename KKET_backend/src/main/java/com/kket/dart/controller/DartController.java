@@ -10,6 +10,7 @@ import java.util.List;
 
 import com.kket.dart.DTO.CompanyDTO;
 import com.kket.dart.DTO.DartDTO;
+import com.kket.dart.DTO.SupplyCondition;
 import com.kket.dart.service.DartService;
 import com.kket.page.PageResponseVO;
 
@@ -37,12 +38,13 @@ public class DartController {
         @RequestParam(name = "revenueGrowthMin", required = false) Double revenueGrowthMin,
         @RequestParam(name = "revenueGrowthMax", required = false) Double revenueGrowthMax,
         @RequestParam(name = "netIncomeGrowthMin", required = false) Double netIncomeGrowthMin,
-        @RequestParam(name = "netIncomeGrowthMax", required = false) Double netIncomeGrowthMax
+        @RequestParam(name = "netIncomeGrowthMax", required = false) Double netIncomeGrowthMax,
+        SupplyCondition supply
     ) {
         return ResponseEntity.ok(dartService.getCompanies(page, size, searchValue,
             perMin, perMax, pbrMin, pbrMax, roeMin, roeMax,
             debtRatioMin, debtRatioMax, revenueGrowthMin, revenueGrowthMax,
-            netIncomeGrowthMin, netIncomeGrowthMax));
+            netIncomeGrowthMin, netIncomeGrowthMax, supply));
     }
 
     /**

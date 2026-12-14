@@ -1,6 +1,7 @@
 package com.kket.stock.controller;
 
 import java.time.LocalDate;
+import java.util.List;
 
 import org.springframework.format.annotation.DateTimeFormat;
 import org.springframework.http.ResponseEntity;
@@ -14,6 +15,7 @@ import com.kket.stock.DTO.MarketInvestorFlowResponseDTO;
 import com.kket.stock.DTO.PensionTopBuysResponseDTO;
 import com.kket.stock.DTO.StockDTO;
 import com.kket.stock.DTO.StockDailyResponseDTO;
+import com.kket.stock.DTO.TradeValueTopDTO;
 import com.kket.stock.service.Stockservice;
 
 import lombok.RequiredArgsConstructor;
@@ -42,6 +44,13 @@ public class StockController {
         @DateTimeFormat(iso = DateTimeFormat.ISO.DATE) LocalDate endDate
     ) {
         return ResponseEntity.ok(stockservice.getDailyDetail(stockCode, startDate, endDate));
+    }
+
+    @GetMapping("/daily/trade-value-top")
+    public ResponseEntity<List<TradeValueTopDTO>> tradeValueTop(
+        @RequestParam(name = "limit", defaultValue = "10") int limit
+    ) {
+        return ResponseEntity.ok(stockservice.getTradeValueTop(limit));
     }
 
     @GetMapping("/daily/market-flow")

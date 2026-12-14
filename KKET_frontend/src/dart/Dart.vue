@@ -17,8 +17,16 @@ const CONDITION_PARAM_KEYS = [
   'revenueGrowthMin',
   'revenueGrowthMax',
   'netIncomeGrowthMin',
-  'netIncomeGrowthMax'
+  'netIncomeGrowthMax',
+  'supplyInvestors',
+  'supplyDays',
+  'supplyAmountMin',
+  'supplyStreakMin',
+  'supplySort'
 ]
+const SUPPLY_INVESTOR_KEYS = ['foreign', 'pension', 'person']
+/** 숫자가 아닌 조건 값 */
+const TEXT_PARAM_KEYS = ['supplyInvestors', 'supplySort']
 
 const firstQueryString = (v) => {
   if (v == null) return ''
@@ -66,9 +74,19 @@ const parseListQuery = (raw) => {
   CONDITION_PARAM_KEYS.forEach((k) => {
     const s = firstQueryString(raw[k])
     if (s === '') return
+    if (TEXT_PARAM_KEYS.includes(k)) {
+      cond[k] = s
+      return
+    }
     const n = Number(s)
     if (!Number.isNaN(n)) cond[k] = n
   })
+  // 지원하지 않는 투자자(예전 주소의 기관 등)는 제외
+  if (cond.supplyInvestors) {
+    const known = cond.supplyInvestors.split(',').filter((k) => SUPPLY_INVESTOR_KEYS.includes(k))
+    if (known.length) cond.supplyInvestors = known.join(',')
+    else delete cond.supplyInvestors
+  }
   appliedCondition.value = Object.keys(cond).length ? cond : null
   return page
 }
@@ -92,12 +110,17 @@ const buildCompaniesParams = (page = 1) => {
   return params.toString()
 }
 
+/** 늦게 도착한 이전 응답이 최신 결과를 덮지 않도록 */
+let requestSeq = 0
+
 const fetchCompanies = async (page = 1) => {
+  const seq = ++requestSeq
   loading.value = true
   error.value = ''
   try {
     const query = buildCompaniesParams(page)
     const res = await axios.get(`/api/dart/companies?${query}`)
+    if (seq !== requestSeq) return
     companies.value = res.data.list || []
     pages.value = {
       pageNo: res.data.pageNo,
@@ -109,10 +132,11 @@ const fetchCompanies = async (page = 1) => {
       next: res.data.next
     }
   } catch (err) {
+    if (seq !== requestSeq) return
     error.value = err.message || '조회 실패'
     companies.value = []
   } finally {
-    loading.value = false
+    if (seq === requestSeq) loading.value = false
   }
 }
 
@@ -173,6 +197,49 @@ const paddedStockCode = (code) => {
   return t
 }
 
+const SUPPLY_COLUMNS = [
+  { key: 'foreign', label: '외국인', sortable: true },
+  { key: 'pension', label: '연기금', sortable: true },
+  { key: 'person', label: '개인' }
+]
+
+const selectedInvestors = computed(() =>
+  String(appliedCondition.value?.supplyInvestors ?? '').split(',').filter(Boolean)
+)
+
+/** 외국인·연기금은 항상, 개인은 조건으로 골랐을 때만 */
+const supplyColumns = computed(() =>
+  SUPPLY_COLUMNS.filter((c) => c.sortable || selectedInvestors.value.includes(c.key))
+)
+
+const columnCount = computed(() => (hasCondition.value ? 4 + supplyColumns.value.length : 4))
+
+const supplyBaseDate = computed(() => companies.value[0]?.supplyBaseDate ?? '')
+
+const toggleSort = (key) => {
+  const next = { ...appliedCondition.value }
+  if (next.supplySort === key) delete next.supplySort
+  else next.supplySort = key
+  router.replace({
+    path: '/dart',
+    query: buildListQuery({ page: 1, search: searchValue.value, condition: next })
+  })
+}
+
+const formatRatio = (v, digits = 2) => (v == null ? '—' : Number(v).toFixed(digits))
+
+const formatAmount = (v) => {
+  if (v == null) return '—'
+  const eok = v / 1e8
+  const abs = Math.abs(eok)
+  const sign = v > 0 ? '+' : v < 0 ? '-' : ''
+  if (abs >= 10000) return `${sign}${(abs / 10000).toFixed(2)}조`
+  const digits = abs < 0.1 ? 2 : abs < 10 ? 1 : 0
+  return `${sign}${abs.toLocaleString('ko-KR', { maximumFractionDigits: digits })}억`
+}
+
+const amountClass = (v) => (v > 0 ? 'sd-up' : v < 0 ? 'sd-down' : '')
+
 const openCondition = () => {
   showConditionModal.value = true
 }
@@ -180,6 +247,8 @@ const openCondition = () => {
 const onConditionApply = (cond) => {
   showConditionModal.value = false
   const hasKeys = cond && typeof cond === 'object' && Object.keys(cond).length > 0
+  const sort = appliedCondition.value?.supplySort
+  if (hasKeys && sort) cond.supplySort = sort
   router.replace({
     path: '/dart',
     query: buildListQuery({
@@ -220,16 +289,6 @@ watch(
   <section class="sd-page">
     <div class="sd-inner">
       <header class="sd-hero">
-        <div class="sd-hero-top">
-          <button
-            type="button"
-            class="sd-back-home"
-            aria-label="홈 대시보드로 이동"
-            @click="router.push({ name: 'home' })"
-          >
-            ← 이전
-          </button>
-        </div>
         <h1 class="sd-title">DART 재무 종목</h1>
         <p class="sd-sub">
           재무 지표와 조건 스크리너를 활용해 원하는 종목을 찾아보세요.
@@ -282,7 +341,11 @@ watch(
       <div class="sd-table-card">
         <div v-if="pages.totalCount > 0 || hasCondition" class="sd-table-toolbar">
           <span v-if="hasCondition" class="sd-condition-chip">조건 스크리너 적용 중</span>
-          <span v-else class="sd-toolbar-spacer" />
+          <span v-if="hasCondition && supplyBaseDate" class="sd-basis">
+            수급 기준일 {{ supplyBaseDate }} · 최근 {{ appliedCondition.supplyDays || 20 }}거래일 · 금액은 추정치
+          </span>
+          <span v-if="loading" class="sd-basis">조회 중… (최대 15초)</span>
+          <span class="sd-toolbar-spacer" />
           <span v-if="pages.totalCount > 0" class="sd-stat">
             총 <strong>{{ pages.totalCount.toLocaleString('ko-KR') }}</strong>건
             <span class="sd-stat__sep">·</span>
@@ -293,41 +356,83 @@ watch(
         <p v-if="error" class="sd-error">{{ error }}</p>
 
         <div v-if="!error" class="sd-table-wrap" :class="{ 'sd-table-wrap--loading': loading && companies.length > 0 }">
-          <table class="sd-table">
+          <table class="sd-table" :class="{ 'sd-table--screen': hasCondition }">
             <thead>
               <tr>
-                <th class="sd-th sd-th--num">번호</th>
-                <th class="sd-th">종목코드</th>
-                <th class="sd-th sd-th--name">종목명</th>
-                <th class="sd-th">시장</th>
+                <th v-if="!hasCondition" class="sd-th sd-th--num">번호</th>
+                <th v-if="!hasCondition" class="sd-th">종목코드</th>
+                <th class="sd-th sd-th--name">{{ hasCondition ? '종목' : '종목명' }}</th>
+                <th v-if="!hasCondition" class="sd-th">시장</th>
+                <template v-if="hasCondition">
+                  <th class="sd-th sd-th--value">PER</th>
+                  <th class="sd-th sd-th--value">PBR</th>
+                  <th class="sd-th sd-th--value">ROE(%)</th>
+                  <th
+                    v-for="(c, i) in supplyColumns"
+                    :key="c.key"
+                    class="sd-th sd-th--value"
+                    :class="{ 'sd-col--split': i === 0 }"
+                  >
+                    <button
+                      v-if="c.sortable"
+                      type="button"
+                      class="sd-sort"
+                      :class="{ 'sd-sort--on': appliedCondition.supplySort === c.key }"
+                      :title="`${c.label} 순매수 큰 순으로 정렬`"
+                      @click="toggleSort(c.key)"
+                    >
+                      {{ c.label }} 순매수 {{ appliedCondition.supplySort === c.key ? '▼' : '↕' }}
+                    </button>
+                    <template v-else>{{ c.label }} 순매수</template>
+                  </th>
+                </template>
               </tr>
             </thead>
             <tbody>
               <tr v-if="loading && companies.length === 0">
-                <td colspan="4" class="sd-td sd-td--info">데이터를 불러오는 중입니다.</td>
+                <td :colspan="columnCount" class="sd-td sd-td--info">데이터를 불러오는 중입니다.</td>
               </tr>
               <tr
                 v-for="(item, idx) in companies"
                 :key="`${item.corpCode ?? ''}-${item.stockCode ?? ''}-${idx}`"
                 class="sd-tr"
               >
-                <td class="sd-td sd-td--num">
+                <td v-if="!hasCondition" class="sd-td sd-td--num">
                   {{ pages.totalCount - ((pages.pageNo - 1) * PAGE_SIZE + idx) }}
                 </td>
-                <td class="sd-td">
+                <td v-if="!hasCondition" class="sd-td">
                   <span class="sd-badge sd-badge--code">{{ paddedStockCode(item.stockCode) }}</span>
                 </td>
                 <td class="sd-td sd-td--name">
                   <button type="button" class="sd-name-link" @click="moveDetail(item)">
                     {{ item.stockName }}
                   </button>
+                  <small v-if="hasCondition" class="sd-sub-info">
+                    {{ paddedStockCode(item.stockCode) }} · {{ formatMarketBadge(item.market) }}
+                  </small>
                 </td>
-                <td class="sd-td">
+                <td v-if="!hasCondition" class="sd-td">
                   <span class="sd-badge sd-badge--market">{{ formatMarketBadge(item.market) }}</span>
                 </td>
+                <template v-if="hasCondition">
+                  <td class="sd-td sd-td--value">{{ formatRatio(item.per) }}</td>
+                  <td class="sd-td sd-td--value">{{ formatRatio(item.pbr) }}</td>
+                  <td class="sd-td sd-td--value">{{ formatRatio(item.roe) }}</td>
+                  <td
+                    v-for="(c, i) in supplyColumns"
+                    :key="c.key"
+                    class="sd-td sd-td--value sd-td--amount"
+                    :class="{ 'sd-col--split': i === 0 }"
+                  >
+                    <span :class="amountClass(item[`${c.key}Amt`])">{{ formatAmount(item[`${c.key}Amt`]) }}</span>
+                    <small v-if="item[`${c.key}Streak`] >= 2" class="sd-streak">
+                      {{ item[`${c.key}Streak`] }}일 연속
+                    </small>
+                  </td>
+                </template>
               </tr>
               <tr v-if="companies.length === 0 && !loading">
-                <td colspan="4" class="sd-td sd-td--empty">검색 결과가 없습니다.</td>
+                <td :colspan="columnCount" class="sd-td sd-td--empty">검색 결과가 없습니다.</td>
               </tr>
             </tbody>
           </table>
@@ -369,8 +474,8 @@ watch(
 <style scoped>
 .sd-page {
   min-height: 100vh;
-  background: #f0f2f5;
-  color: #1a1d24;
+  background: #121214;
+  color: #f4f4f5;
   padding: clamp(1.5rem, 4vw, 2.75rem) clamp(1rem, 3vw, 1.5rem) 3rem;
   box-sizing: border-box;
 }
@@ -390,43 +495,21 @@ watch(
   margin-bottom: 0.85rem;
 }
 
-.sd-back-home {
-  display: inline-flex;
-  align-items: center;
-  padding: 0.45rem 0.9rem;
-  font-size: 0.8125rem;
-  font-weight: 600;
-  color: #374151;
-  background: #fff;
-  border: 1px solid #e5e7eb;
-  border-radius: 0.5rem;
-  cursor: pointer;
-  box-shadow: 0 1px 2px rgba(15, 23, 42, 0.05);
-  transition:
-    background 0.12s ease,
-    border-color 0.12s ease,
-    color 0.12s ease;
-}
 
-.sd-back-home:hover {
-  background: #f9fafb;
-  border-color: #d1d5db;
-  color: #111827;
-}
 
 .sd-title {
   margin: 0 0 0.5rem;
   font-size: clamp(1.65rem, 4vw, 2.125rem);
   font-weight: 800;
   letter-spacing: -0.03em;
-  color: #111827;
+  color: #f4f4f5;
 }
 
 .sd-sub {
   margin: 0 0 1.75rem;
   font-size: 0.9375rem;
   line-height: 1.55;
-  color: #6b7280;
+  color: #9a9aa3;
   max-width: 28rem;
   margin-left: auto;
   margin-right: auto;
@@ -448,7 +531,7 @@ watch(
   flex: 1 1 16rem;
   min-width: 0;
   max-width: 36rem;
-  background: #fff;
+  background: #1b1b1f;
   border-radius: 9999px;
   box-shadow: 0 4px 24px rgba(15, 23, 42, 0.06);
   border: 1px solid rgba(148, 163, 184, 0.25);
@@ -460,7 +543,7 @@ watch(
 .sd-search-icon {
   display: flex;
   align-items: center;
-  color: #9ca3af;
+  color: #7c7c86;
   flex-shrink: 0;
 }
 
@@ -470,13 +553,13 @@ watch(
   border: none;
   outline: none;
   font-size: 0.9375rem;
-  color: #111827;
+  color: #f4f4f5;
   background: transparent;
   padding: 0.65rem 0.25rem;
 }
 
 .sd-search-input::placeholder {
-  color: #9ca3af;
+  color: #7c7c86;
 }
 
 .sd-search-btn {
@@ -514,31 +597,31 @@ watch(
   font-size: 0.875rem;
   font-weight: 600;
   border-radius: 9999px;
-  border: 1px solid #d1d5db;
-  background: #fff;
-  color: #374151;
+  border: 1px solid #3f3f46;
+  background: #1b1b1f;
+  color: #d4d4d8;
   cursor: pointer;
   box-shadow: 0 1px 2px rgba(15, 23, 42, 0.04);
   transition: background 0.12s ease, border-color 0.12s ease;
 }
 
 .sd-secondary-btn:hover {
-  background: #f9fafb;
-  border-color: #9ca3af;
+  background: #232328;
+  border-color: #63636b;
 }
 
 .sd-secondary-btn--danger {
-  background: #fef2f2;
-  border-color: #fecaca;
-  color: #b91c1c;
+  background: #3a1d20;
+  border-color: #6b2b31;
+  color: #f87171;
 }
 
 .sd-secondary-btn--danger:hover {
-  background: #fee2e2;
+  background: #4a2226;
 }
 
 .sd-table-card {
-  background: #fff;
+  background: #1b1b1f;
   border-radius: 1rem;
   border: 1px solid rgba(148, 163, 184, 0.2);
   box-shadow: 0 8px 32px rgba(15, 23, 42, 0.06);
@@ -552,8 +635,8 @@ watch(
   justify-content: space-between;
   gap: 0.75rem 1rem;
   padding: 0.85rem 1.25rem;
-  background: #fafbfc;
-  border-bottom: 1px solid #e5e7eb;
+  background: #232328;
+  border-bottom: 1px solid #2e2e34;
 }
 
 .sd-toolbar-spacer {
@@ -564,34 +647,34 @@ watch(
 .sd-condition-chip {
   font-size: 0.75rem;
   font-weight: 600;
-  color: #4338ca;
-  background: #eef2ff;
+  color: #a5b4fc;
+  background: #25254a;
   padding: 0.35rem 0.75rem;
   border-radius: 9999px;
-  border: 1px solid #c7d2fe;
+  border: 1px solid #3a3a70;
 }
 
 .sd-stat {
   font-size: 0.8125rem;
-  color: #6b7280;
+  color: #9a9aa3;
 }
 
 .sd-stat strong {
-  color: #111827;
+  color: #f4f4f5;
   font-weight: 700;
 }
 
 .sd-stat__sep {
   margin: 0 0.35rem;
-  color: #d1d5db;
+  color: #52525b;
 }
 
 .sd-error {
   margin: 1rem 1.25rem;
   padding: 0.75rem 1rem;
   border-radius: 0.5rem;
-  background: #fef2f2;
-  color: #b91c1c;
+  background: #3a1d20;
+  color: #f87171;
   font-size: 0.875rem;
 }
 
@@ -619,8 +702,8 @@ watch(
   font-size: 0.8125rem;
   letter-spacing: 0.02em;
   color: #fff;
-  background: #2c3e50;
-  border-bottom: 2px solid #243342;
+  background: #26262c;
+  border-bottom: 2px solid #2e2e34;
   white-space: nowrap;
 }
 
@@ -635,22 +718,22 @@ watch(
 .sd-td {
   padding: 0.85rem 1rem;
   text-align: center;
-  border-bottom: 1px solid #e5e7eb;
+  border-bottom: 1px solid #2e2e34;
   vertical-align: middle;
-  color: #374151;
+  color: #d4d4d8;
 }
 
 .sd-tr:nth-child(even) .sd-td {
-  background: #f9fafb;
+  background: #232328;
 }
 
 .sd-tr:hover .sd-td {
-  background: #f3f4f6;
+  background: #2a2a30;
 }
 
 .sd-td--num {
   font-variant-numeric: tabular-nums;
-  color: #6b7280;
+  color: #9a9aa3;
   font-weight: 500;
 }
 
@@ -661,7 +744,84 @@ watch(
 .sd-td--info,
 .sd-td--empty {
   padding: 2rem 1rem !important;
-  color: #6b7280;
+  color: #9a9aa3;
+}
+
+.sd-th--value,
+.sd-td--value {
+  text-align: right;
+  white-space: nowrap;
+  font-variant-numeric: tabular-nums;
+}
+
+/* 스크리너 결과: 숫자를 크게, 재무와 수급을 구분 */
+.sd-table--screen .sd-th {
+  font-size: 0.875rem;
+}
+
+.sd-table--screen .sd-td {
+  font-size: 0.9375rem;
+  color: #f4f4f5;
+}
+
+.sd-table--screen .sd-th--name,
+.sd-table--screen .sd-td--name {
+  text-align: left;
+  padding-left: 1.5rem;
+}
+
+.sd-table--screen .sd-name-link {
+  font-size: 0.9375rem;
+  font-weight: 700;
+}
+
+.sd-table--screen .sd-td--amount {
+  font-weight: 700;
+}
+
+.sd-col--split {
+  border-left: 1px solid #3f3f46;
+}
+
+.sd-sub-info {
+  display: block;
+  margin-top: 0.15rem;
+  font-size: 0.75rem;
+  color: #9a9aa3;
+}
+
+.sd-sort {
+  border: 0;
+  background: none;
+  padding: 0;
+  font: inherit;
+  color: inherit;
+  cursor: pointer;
+}
+
+.sd-sort--on {
+  color: #60a5fa;
+}
+
+.sd-up {
+  color: #f87171;
+}
+
+.sd-down {
+  color: #60a5fa;
+}
+
+.sd-streak {
+  display: block;
+  margin-top: 0.15rem;
+  font-size: 0.75rem;
+  font-weight: 500;
+  color: #facc15;
+}
+
+.sd-basis {
+  font-size: 0.75rem;
+  color: #9a9aa3;
 }
 
 .sd-badge {
@@ -675,15 +835,15 @@ watch(
 
 .sd-badge--code {
   font-family: ui-monospace, SFMono-Regular, Menlo, Monaco, Consolas, monospace;
-  background: #f3f4f6;
-  color: #374151;
-  border: 1px solid #e5e7eb;
+  background: #2a2a30;
+  color: #d4d4d8;
+  border: 1px solid #2e2e34;
 }
 
 .sd-badge--market {
-  background: #eef2ff;
-  color: #4338ca;
-  border: 1px solid #c7d2fe;
+  background: #25254a;
+  color: #a5b4fc;
+  border: 1px solid #3a3a70;
 }
 
 .sd-name-link {
@@ -693,7 +853,7 @@ watch(
   background: none;
   font: inherit;
   font-weight: 600;
-  color: #2563eb;
+  color: #60a5fa;
   cursor: pointer;
   text-align: center;
   display: inline-block;
@@ -702,7 +862,7 @@ watch(
 
 .sd-name-link:hover {
   text-decoration: underline;
-  color: #1d4ed8;
+  color: #93c5fd;
 }
 
 .sd-pagination {
@@ -712,8 +872,8 @@ watch(
   justify-content: center;
   gap: 0.4rem;
   padding: 1.15rem 1rem 1.35rem;
-  border-top: 1px solid #e5e7eb;
-  background: #fafbfc;
+  border-top: 1px solid #2e2e34;
+  background: #232328;
 }
 
 .sd-page-btn {
@@ -721,9 +881,9 @@ watch(
   padding: 0.45rem 0.65rem;
   font-size: 0.8125rem;
   font-weight: 600;
-  color: #111827;
-  background: #fff;
-  border: 1px solid #d1d5db;
+  color: #f4f4f5;
+  background: #1b1b1f;
+  border: 1px solid #3f3f46;
   border-radius: 0.4rem;
   cursor: pointer;
   appearance: none;
@@ -735,21 +895,21 @@ watch(
 }
 
 .sd-page-btn:hover:not(:disabled):not(.sd-page-btn--active) {
-  border-color: #9ca3af;
-  background: #f9fafb;
-  color: #111827;
+  border-color: #63636b;
+  background: #232328;
+  color: #f4f4f5;
 }
 
 .sd-page-btn:focus-visible:not(.sd-page-btn--active) {
   outline: 2px solid #2563eb;
   outline-offset: 2px;
-  color: #111827;
+  color: #f4f4f5;
 }
 
 .sd-page-btn:disabled {
-  color: #9ca3af;
-  background: #f3f4f6;
-  border-color: #e5e7eb;
+  color: #7c7c86;
+  background: #2a2a30;
+  border-color: #2e2e34;
   cursor: not-allowed;
   opacity: 1;
 }
