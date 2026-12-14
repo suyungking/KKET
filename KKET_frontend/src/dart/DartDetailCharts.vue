@@ -23,7 +23,8 @@ const props = defineProps({
 const revEl = ref(null)
 const opEl = ref(null)
 const niEl = ref(null)
-const ratioEl = ref(null)
+const roeEl = ref(null)
+const pbrEl = ref(null)
 
 /** @type {Chart|null} */
 let chartRev = null
@@ -32,7 +33,9 @@ let chartOp = null
 /** @type {Chart|null} */
 let chartNi = null
 /** @type {Chart|null} */
-let chartRatio = null
+let chartRoe = null
+/** @type {Chart|null} */
+let chartPbr = null
 
 const hasEnough = computed(() => props.series.length >= 2)
 
@@ -43,8 +46,10 @@ const destroyCharts = () => {
   chartOp = null
   chartNi?.destroy()
   chartNi = null
-  chartRatio?.destroy()
-  chartRatio = null
+  chartRoe?.destroy()
+  chartRoe = null
+  chartPbr?.destroy()
+  chartPbr = null
 }
 
 const commonOptions = (xRotation = 0) => ({
@@ -77,56 +82,39 @@ const commonOptions = (xRotation = 0) => ({
 
 const toEok = (v) => (v == null || !Number.isFinite(v) ? null : v / 1e8)
 
-/**
- * @param {HTMLCanvasElement|null} el
- * @param {string[]} labels
- * @param {(number|null)[]} data
- * @param {string} datasetLabel
- * @param {string} title
- * @param {string} borderColor
- * @param {number} xRotation
- */
-function buildSingleLine(el, labels, data, datasetLabel, title, borderColor, xRotation) {
+/** 항목 하나짜리 막대그래프. 세로축은 0 부터 (음수는 아래로) */
+function buildBar(el, labels, data, title, unit, color, xRotation) {
   if (!el || labels.length < 2) return null
+  const base = commonOptions(xRotation)
   return new Chart(el, {
-    type: 'line',
+    type: 'bar',
     data: {
       labels,
-      datasets: [
-        {
-          label: datasetLabel,
-          data,
-          borderColor,
-          backgroundColor: `${borderColor}33`,
-          tension: 0.25,
-          fill: false,
-          pointRadius: 3,
-        },
-      ],
+      datasets: [{ label: title, data, backgroundColor: color, borderRadius: 4, maxBarThickness: 34 }],
     },
     options: {
-      ...commonOptions(xRotation),
+      ...base,
       plugins: {
-        ...commonOptions(xRotation).plugins,
-        title: {
-          display: true,
-          text: title,
-          color: '#f4f4f5',
-          font: { size: 13, weight: '600' },
+        ...base.plugins,
+        // 항목이 하나라 범례 대신 제목으로 구분
+        legend: { display: false },
+        tooltip: {
+          ...base.plugins.tooltip,
+          callbacks: {
+            label: (c) =>
+              c.parsed.y == null ? '—' : `${c.parsed.y.toLocaleString('ko-KR', { maximumFractionDigits: 2 })} ${unit}`,
+          },
         },
+        title: { display: true, text: `${title} (${unit})`, color: '#f4f4f5', font: { size: 13, weight: '600' } },
       },
       scales: {
-        ...commonOptions(xRotation).scales,
-        y: {
-          ...commonOptions(xRotation).scales.y,
-          title: { display: true, text: '억원', color: '#9a9aa3', font: { size: 10 } },
-        },
+        x: { ...base.scales.x, grid: { display: false } },
+        y: { ...base.scales.y, beginAtZero: true },
       },
     },
   })
 }
 
-const suffix = computed(() => (props.viewMode === 'annual' ? '(사업보고)' : '(분기)'))
 const xRot = computed(() => (props.viewMode === 'quarterly' ? 40 : 0))
 
 const redraw = () => {
@@ -136,91 +124,15 @@ const redraw = () => {
   const labels = props.series.map((r) => r.label)
   const rot = xRot.value
 
-  chartRev = buildSingleLine(
-    revEl.value,
-    labels,
-    props.series.map((r) => toEok(r.revenue)),
-    '매출액 (억원)',
-    `매출액 추이 ${suffix.value}`,
-    '#34d399',
-    rot
-  )
-  chartOp = buildSingleLine(
-    opEl.value,
-    labels,
-    props.series.map((r) => toEok(r.operatingIncome)),
-    '영업이익 (억원)',
-    `영업이익 추이 ${suffix.value}`,
-    '#fbbf24',
-    rot
-  )
-  chartNi = buildSingleLine(
-    niEl.value,
-    labels,
-    props.series.map((r) => toEok(r.netIncome)),
-    '당기순이익 (억원)',
-    `당기순이익 추이 ${suffix.value}`,
-    '#60a5fa',
-    rot
-  )
+  const values = (key) => props.series.map((r) => toEok(r[key]))
+  chartRev = buildBar(revEl.value, labels, values('revenue'), '매출액', '억원', '#34d399', rot)
+  chartOp = buildBar(opEl.value, labels, values('operatingIncome'), '영업이익', '억원', '#fbbf24', rot)
+  chartNi = buildBar(niEl.value, labels, values('netIncome'), '당기순이익', '억원', '#60a5fa', rot)
 
-  if (!ratioEl.value) return
-  const base = commonOptions(rot)
-  chartRatio = new Chart(ratioEl.value, {
-    type: 'line',
-    data: {
-      labels,
-      datasets: [
-        {
-          label: 'ROE (%)',
-          data: props.series.map((r) => r.roe),
-          borderColor: '#4ade80',
-          backgroundColor: 'rgba(74, 222, 128, 0.12)',
-          tension: 0.25,
-          pointRadius: 3,
-          yAxisID: 'y',
-        },
-        {
-          label: 'PBR (배)',
-          data: props.series.map((r) => r.pbr),
-          borderColor: '#c084fc',
-          backgroundColor: 'rgba(192, 132, 252, 0.12)',
-          tension: 0.25,
-          pointRadius: 3,
-          yAxisID: 'y1',
-        },
-      ],
-    },
-    options: {
-      ...base,
-      plugins: {
-        ...base.plugins,
-        title: {
-          display: true,
-          text: `ROE · PBR 추이 ${suffix.value}`,
-          color: '#f4f4f5',
-          font: { size: 13, weight: '600' },
-        },
-      },
-      scales: {
-        x: base.scales.x,
-        y: {
-          type: 'linear',
-          position: 'left',
-          ticks: { color: '#9a9aa3' },
-          grid: { color: 'rgba(255, 255, 255, 0.08)' },
-          title: { display: true, text: 'ROE (%)', color: '#9a9aa3', font: { size: 10 } },
-        },
-        y1: {
-          type: 'linear',
-          position: 'right',
-          ticks: { color: '#9a9aa3' },
-          grid: { drawOnChartArea: false },
-          title: { display: true, text: 'PBR (배)', color: '#9a9aa3', font: { size: 10 } },
-        },
-      },
-    },
-  })
+  const ratio = (key) => props.series.map((r) => r[key])
+  chartRoe = buildBar(roeEl.value, labels, ratio('roe'), 'ROE', '%', '#4ade80', rot)
+  // PBR 은 과거 주가가 아니라 지금 시가총액을 각 시점 자본으로 나눈 값
+  chartPbr = buildBar(pbrEl.value, labels, ratio('pbr'), 'PBR · 현재 시가총액 기준', '배', '#c084fc', rot)
 }
 
 watch(
@@ -253,8 +165,13 @@ onBeforeUnmount(() => {
         <canvas ref="niEl" />
       </div>
     </div>
-    <div class="chart-box chart-box--wide">
-      <canvas ref="ratioEl" />
+    <div class="charts-grid charts-grid--pair">
+      <div class="chart-box">
+        <canvas ref="roeEl" />
+      </div>
+      <div class="chart-box">
+        <canvas ref="pbrEl" />
+      </div>
     </div>
   </section>
   <section v-else-if="series.length" class="charts-card charts-card--hint">
@@ -296,17 +213,19 @@ onBeforeUnmount(() => {
   .charts-grid--triple {
     grid-template-columns: repeat(3, 1fr);
   }
+
+  .charts-grid--pair {
+    grid-template-columns: repeat(2, 1fr);
+  }
+}
+
+.charts-grid--pair {
+  margin-top: 1.25rem;
 }
 
 .chart-box {
   position: relative;
   height: 240px;
   min-height: 200px;
-}
-
-.chart-box--wide {
-  margin-top: 1.25rem;
-  height: 260px;
-  min-height: 220px;
 }
 </style>

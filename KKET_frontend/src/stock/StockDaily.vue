@@ -222,7 +222,7 @@ watch(
             @input="suggest.onInput($event.target.value)"
             @keydown="suggest.onKeydown($event)"
             @keyup.enter="onSearchEnter"
-            @blur="suggest.close()"
+            @blur="suggest?.close()"
           />
           <button type="button" class="sd-search-btn" @click="doSearch">검색</button>
           <SearchSuggest ref="suggest" url="/api/stock/daily/stocks" @pick="moveDetail" />

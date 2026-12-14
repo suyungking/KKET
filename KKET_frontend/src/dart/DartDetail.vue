@@ -1,7 +1,7 @@
 <script setup>
 import axios from 'axios'
 import { computed, ref, watch } from 'vue'
-import { useRoute, useRouter } from 'vue-router'
+import { RouterLink, useRoute, useRouter } from 'vue-router'
 import DartDetailCharts from './DartDetailCharts.vue'
 import {
   computeTtmNetIncome,
@@ -9,6 +9,7 @@ import {
   pickHeadlineRow,
   pickFsRows,
 } from './financialMetrics.js'
+import { MAX_COMPARE, compareList, isCompared, toggleCompare } from '../compare/compareStore.js'
 
 const route = useRoute()
 const router = useRouter()
@@ -17,7 +18,7 @@ const details = ref([])
 /** 백엔드 DartDetailPageDTO.headline (없으면 클라이언트 산출) */
 const headlineKpi = ref(null)
 const error = ref('')
-/** 거래일 오름차순 · 종가 있는 날만 (전일比용) */
+/** 거래일 오름차순 · 종가 있는 날만 (전일 대비용) */
 const dailyCloseSeries = ref([])
 
 const stockName = computed(() => {
@@ -452,6 +453,21 @@ const chartCapWon = computed(() => {
   return c * s
 })
 
+/** 비교 담기: 이미 담았으면 빼고, 가득 차면 눌리지 않음 */
+const compared = computed(() => isCompared(headerStockCode.value))
+const compareFull = computed(() => !compared.value && compareList.value.length >= MAX_COMPARE)
+
+const toggleThisStock = () => {
+  toggleCompare({
+    stockCode: headerStockCode.value,
+    stockName: stockName.value || headerStockCode.value,
+    corpCode: corpCode.value,
+  })
+}
+
+/** 화면의 주가가 어느 날 것인지 */
+const priceDate = computed(() => dailyCloseSeries.value.at(-1)?.tradeDate ?? '')
+
 const QUARTER_CODES = { '1분기': '11013', '2분기': '11012', '3분기': '11014' }
 
 const financialChartSeries = computed(() => {
@@ -676,15 +692,22 @@ watch(corpCode, fetchDetail, { immediate: true })
               <template v-if="headerMarketLabel">{{ headerMarketLabel }} </template>
               <span class="header-market-line__code">{{ headerStockCode }}</span>
             </p>
-            <button
-              v-if="headerStockCode && !error"
-              type="button"
-              class="btn-supply-link"
-              aria-label="일별 수급 현황으로 이동"
-              @click="goToSupply"
-            >
-              수급 보기
-            </button>
+            <div v-if="headerStockCode && !error" class="header-actions">
+              <button type="button" class="btn-supply-link" @click="goToSupply">수급 보기</button>
+              <button
+                type="button"
+                class="btn-compare"
+                :class="{ 'btn-compare--on': compared }"
+                :aria-pressed="compared"
+                :disabled="compareFull"
+                @click="toggleThisStock"
+              >
+                {{ compared ? '비교에 담김 ✓' : compareFull ? `비교 ${MAX_COMPARE}개 가득 참` : '비교 담기' }}
+              </button>
+              <RouterLink v-if="compareList.length >= 2" class="header-actions__go" to="/compare">
+                비교 화면 {{ compareList.length }}개 →
+              </RouterLink>
+            </div>
           </div>
         </div>
         <div class="header-aside">
@@ -703,26 +726,6 @@ watch(corpCode, fetchDetail, { immediate: true })
               시가총액 <span class="header-mcap__val">{{ formatMarketCap(dashKpi.marketCapWon) }}</span>
             </p>
           </div>
-          <div v-if="!error && details.length" class="header-tools">
-            <div class="pill-toggle" role="group" aria-label="표 보기 모드">
-              <button
-                type="button"
-                class="pill-toggle__btn"
-                :class="{ 'pill-toggle__btn--active': tableViewMode === 'quarterly' }"
-                @click="tableViewMode = 'quarterly'"
-              >
-                분기
-              </button>
-              <button
-                type="button"
-                class="pill-toggle__btn"
-                :class="{ 'pill-toggle__btn--active': tableViewMode === 'annual' }"
-                @click="tableViewMode = 'annual'"
-              >
-                연간
-              </button>
-            </div>
-          </div>
         </div>
       </header>
 
@@ -736,23 +739,13 @@ watch(corpCode, fetchDetail, { immediate: true })
       >
         <div class="section-head">
           <h2 class="section-title">핵심 지표</h2>
+          <span v-if="priceDate" class="section-head__basis">기준일 {{ priceDate }}</span>
         </div>
 
         <div class="kpi-grid">
           <div class="kpi-card">
-            <span class="kpi-card__label">EPS</span>
-            <span class="kpi-card__value">{{ formatEps(dashKpi.epsWon) }}</span>
-            <span
-              v-if="dashKpi.epsYoyPercent != null && !Number.isNaN(dashKpi.epsYoyPercent)"
-              class="kpi-card__delta"
-              :class="deltaClass(dashKpi.epsYoyPercent)"
-            >
-              {{ formatDeltaPercent(dashKpi.epsYoyPercent) }} <span class="kpi-card__deltalabel">전년比</span>
-            </span>
-            <span v-else class="kpi-card__hint">최근 4분기 순이익 ÷ 발행주식총수</span>
-          </div>
-          <div class="kpi-card">
             <span class="kpi-card__label">PER</span>
+            <span class="kpi-card__hint kpi-card__name">주가수익비율</span>
             <template v-if="formatMultiple(dashKpi.per) != null">
               <span class="kpi-card__value">{{ formatMultiple(dashKpi.per) }}배</span>
               <span
@@ -761,9 +754,8 @@ watch(corpCode, fetchDetail, { immediate: true })
                 :class="deltaClass(dashKpi.perDodPercent)"
               >
                 {{ formatDeltaPercent(dashKpi.perDodPercent) }}
-                <span class="kpi-card__deltalabel">전일比</span>
+                <span class="kpi-card__deltalabel">전일 대비</span>
               </span>
-              <span class="kpi-card__hint">시총 ÷ 최근 4분기 순이익</span>
             </template>
             <template v-else>
               <span class="kpi-card__value kpi-card__value--muted">—</span>
@@ -772,6 +764,7 @@ watch(corpCode, fetchDetail, { immediate: true })
           </div>
           <div class="kpi-card">
             <span class="kpi-card__label">PBR</span>
+            <span class="kpi-card__hint kpi-card__name">주가순자산비율</span>
             <template v-if="formatMultiple(dashKpi.pbr) != null">
               <span class="kpi-card__value">{{ formatMultiple(dashKpi.pbr) }}배</span>
               <span
@@ -780,9 +773,8 @@ watch(corpCode, fetchDetail, { immediate: true })
                 :class="deltaClass(dashKpi.pbrDodPercent)"
               >
                 {{ formatDeltaPercent(dashKpi.pbrDodPercent) }}
-                <span class="kpi-card__deltalabel">전일比</span>
+                <span class="kpi-card__deltalabel">전일 대비</span>
               </span>
-              <span class="kpi-card__hint">시총 ÷ 자본총계</span>
             </template>
             <template v-else>
               <span class="kpi-card__value kpi-card__value--muted">—</span>
@@ -791,6 +783,7 @@ watch(corpCode, fetchDetail, { immediate: true })
           </div>
           <div class="kpi-card">
             <span class="kpi-card__label">ROE</span>
+            <span class="kpi-card__hint kpi-card__name">자기자본이익률</span>
             <span
               class="kpi-card__value"
               :class="{ 'kpi-card__value--neg': isNegativeNumber(dashKpi.roePercent) }"
@@ -803,37 +796,24 @@ watch(corpCode, fetchDetail, { immediate: true })
               :class="deltaClass(dashKpi.roeYoyPercent)"
             >
               {{ formatDeltaPercent(dashKpi.roeYoyPercent) }}
-              <span class="kpi-card__deltalabel">전년比</span>
+              <span class="kpi-card__deltalabel">전년 대비</span>
             </span>
-            <span class="kpi-card__hint">최근 4분기 순이익 ÷ 자본 · 공시는 일별 변동 없음</span>
           </div>
           <div class="kpi-card">
-            <span class="kpi-card__label">부채비율</span>
-            <span class="kpi-card__value">{{ formatPercent(dashKpi.debtRatioPercent) }}</span>
-            <span class="kpi-card__hint">부채 ÷ 자본</span>
-          </div>
-          <div class="kpi-card">
-            <span class="kpi-card__label">매출 성장률</span>
+            <span class="kpi-card__label">EPS</span>
+            <span class="kpi-card__hint kpi-card__name">주당순이익</span>
+            <span class="kpi-card__value">{{ formatEps(dashKpi.epsWon) }}</span>
             <span
-              class="kpi-card__value"
-              :class="{ 'kpi-card__value--neg': isNegativeNumber(dashKpi.revenueGrowthPercent) }"
+              v-if="dashKpi.epsYoyPercent != null && !Number.isNaN(dashKpi.epsYoyPercent)"
+              class="kpi-card__delta"
+              :class="deltaClass(dashKpi.epsYoyPercent)"
             >
-              {{ formatPercent(dashKpi.revenueGrowthPercent) }}
+              {{ formatDeltaPercent(dashKpi.epsYoyPercent) }} <span class="kpi-card__deltalabel">전년 대비</span>
             </span>
-            <span class="kpi-card__hint">전년 동일 공시</span>
-          </div>
-          <div class="kpi-card">
-            <span class="kpi-card__label">순이익 성장률</span>
-            <span
-              class="kpi-card__value"
-              :class="{ 'kpi-card__value--neg': isNegativeNumber(dashKpi.netIncomeGrowthPercent) }"
-            >
-              {{ formatPercent(dashKpi.netIncomeGrowthPercent) }}
-            </span>
-            <span class="kpi-card__hint">전년 동일 공시</span>
           </div>
           <div class="kpi-card">
             <span class="kpi-card__label">영업이익률</span>
+            <span class="kpi-card__hint kpi-card__name">영업이익 ÷ 매출</span>
             <span
               class="kpi-card__value"
               :class="{ 'kpi-card__value--neg': isNegativeNumber(dashKpi.operatingMarginPercent) }"
@@ -845,12 +825,58 @@ watch(corpCode, fetchDetail, { immediate: true })
               class="kpi-card__delta"
               :class="deltaClass(dashKpi.operatingMarginYoyPp)"
             >
-              {{ formatDeltaPp(dashKpi.operatingMarginYoyPp) }} <span class="kpi-card__deltalabel">전년比</span>
+              {{ formatDeltaPp(dashKpi.operatingMarginYoyPp) }} <span class="kpi-card__deltalabel">전년 대비</span>
             </span>
-            <span v-else class="kpi-card__hint">영업이익 ÷ 매출</span>
+          </div>
+          <div class="kpi-card">
+            <span class="kpi-card__label">부채비율</span>
+            <span class="kpi-card__hint kpi-card__name">부채 ÷ 자본</span>
+            <span class="kpi-card__value">{{ formatPercent(dashKpi.debtRatioPercent) }}</span>
+          </div>
+          <div class="kpi-card">
+            <span class="kpi-card__label">매출 성장률</span>
+            <span class="kpi-card__hint kpi-card__name">전년 같은 분기 대비</span>
+            <span
+              class="kpi-card__value"
+              :class="{ 'kpi-card__value--neg': isNegativeNumber(dashKpi.revenueGrowthPercent) }"
+            >
+              {{ formatPercent(dashKpi.revenueGrowthPercent) }}
+            </span>
+          </div>
+          <div class="kpi-card">
+            <span class="kpi-card__label">순이익 성장률</span>
+            <span class="kpi-card__hint kpi-card__name">전년 같은 분기 대비</span>
+            <span
+              class="kpi-card__value"
+              :class="{ 'kpi-card__value--neg': isNegativeNumber(dashKpi.netIncomeGrowthPercent) }"
+            >
+              {{ formatPercent(dashKpi.netIncomeGrowthPercent) }}
+            </span>
           </div>
         </div>
       </section>
+
+      <div v-if="!error && details.length" class="trend-bar">
+        <h2 class="section-title">실적 추이</h2>
+        <div class="pill-toggle" role="group" aria-label="그래프와 표의 기간">
+          <button
+            type="button"
+            class="pill-toggle__btn"
+            :class="{ 'pill-toggle__btn--active': tableViewMode === 'annual' }"
+            @click="tableViewMode = 'annual'"
+          >
+            연간
+          </button>
+          <button
+            type="button"
+            class="pill-toggle__btn"
+            :class="{ 'pill-toggle__btn--active': tableViewMode === 'quarterly' }"
+            @click="tableViewMode = 'quarterly'"
+          >
+            분기
+          </button>
+        </div>
+      </div>
 
       <DartDetailCharts
         v-if="!error && details.length"
@@ -1048,8 +1074,6 @@ watch(corpCode, fetchDetail, { immediate: true })
 }
 
 .btn-supply-link {
-  align-self: flex-start;
-  margin-top: 0.65rem;
   padding: 0.45rem 0.85rem;
   font-size: 0.8125rem;
   font-weight: 600;
@@ -1058,6 +1082,51 @@ watch(corpCode, fetchDetail, { immediate: true })
   border: 1px solid #2b4573;
   border-radius: 0.5rem;
   cursor: pointer;
+}
+
+.header-actions {
+  display: flex;
+  flex-wrap: wrap;
+  align-items: center;
+  gap: 0.5rem;
+  margin-top: 0.65rem;
+}
+
+.btn-compare {
+  padding: 0.45rem 0.85rem;
+  font-size: 0.8125rem;
+  font-weight: 600;
+  color: #d4d4d8;
+  background: #232328;
+  border: 1px solid #3f3f46;
+  border-radius: 0.5rem;
+  cursor: pointer;
+}
+
+.btn-compare:hover:not(:disabled) {
+  border-color: #71717a;
+}
+
+.btn-compare--on,
+.btn-compare--on:hover:not(:disabled) {
+  color: #18181b;
+  background: #f4f4f5;
+  border-color: #f4f4f5;
+}
+
+.btn-compare:disabled {
+  color: #71717a;
+  cursor: default;
+}
+
+.header-actions__go {
+  font-size: 0.8125rem;
+  color: #9a9aa3;
+}
+
+.header-actions__go:hover {
+  color: #f4f4f5;
+  text-decoration: underline;
 }
 
 .btn-supply-link:hover {
@@ -1223,7 +1292,30 @@ watch(corpCode, fetchDetail, { immediate: true })
 }
 
 .section-head {
+  display: flex;
+  flex-wrap: wrap;
+  align-items: baseline;
+  justify-content: space-between;
+  gap: 0.5rem 1rem;
   margin-bottom: 1rem;
+}
+
+.section-head__basis {
+  font-size: 0.75rem;
+  color: #9a9aa3;
+}
+
+.trend-bar {
+  display: flex;
+  flex-wrap: wrap;
+  align-items: center;
+  justify-content: space-between;
+  gap: 0.75rem;
+  margin-bottom: 0.75rem;
+}
+
+.trend-bar .section-title {
+  margin: 0;
 }
 
 .section-title {
@@ -1327,11 +1419,14 @@ watch(corpCode, fetchDetail, { immediate: true })
 .delta-price--muted {
   color: #9a9aa3;
 }
-
 .kpi-card__hint {
   font-size: 0.625rem;
   line-height: 1.35;
   color: #9a9aa3;
+}
+
+.kpi-card__name {
+  margin-bottom: 0.25rem;
 }
 
 .card--table {
