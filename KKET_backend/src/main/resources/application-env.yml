@@ -1,6 +1,9 @@
 spring:
+  # DB 계정은 파일에 적지 않음. 수집 코드와 같은 KKET_python/.env(git 제외) 또는 환경변수 DB_USER, DB_PASS 를 사용
+  config:
+    import: "optional:file:../KKET_python/.env[.properties]"
   datasource:
     driver-class-name: org.mariadb.jdbc.Driver
     url: jdbc:mariadb://localhost:3306/kket
-    username: root
-    password: 1004
+    username: ${DB_USER}
+    password: ${DB_PASS}
