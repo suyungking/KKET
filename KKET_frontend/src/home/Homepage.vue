@@ -125,7 +125,7 @@ onMounted(() => {
                     <td class="home-top5-td home-top5-td--name">
                       <RouterLink class="home-top5-link" :to="`/stock/${row.stockCode}`">{{ row.stockName }}</RouterLink>
                     </td>
-                    <td class="home-top5-td home-top5-td--num">{{ formatNum(row.closePrice) }}원</td>
+                    <td class="home-top5-td home-top5-td--num" :class="signClass(row.priceChange)">{{ formatNum(row.closePrice) }}원</td>
                     <td class="home-top5-td home-top5-td--num" :class="signClass(row.priceChange)">{{ withSign(row.priceChange) }}</td>
                     <td class="home-top5-td home-top5-td--num" :class="signClass(row.changeRate)">{{ withSign(row.changeRate) }}%</td>
                     <td class="home-top5-td home-top5-td--num">{{ formatNum(row.volume) }}주</td>
@@ -371,7 +371,7 @@ onMounted(() => {
 }
 
 .home-top5-link {
-  color: #60a5fa;
+  color: #f4f4f5;
   text-decoration: none;
 }
 

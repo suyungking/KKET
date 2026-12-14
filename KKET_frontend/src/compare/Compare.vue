@@ -186,20 +186,33 @@ const columns = computed(() =>
   stocks.value.map((s, i) => ({ stock: s, m: metricsOf(s, chartSeries.value[i]) }))
 )
 
-/** 행마다 가장 좋은 종목의 코드 (비교 대상이 2개 이상일 때만) */
-const bestOf = computed(() => {
+/** 행마다 종목별 순위 (비교 대상이 2개 이상일 때만). 같은 값은 같은 순위 */
+const rankOf = computed(() => {
   const out = {}
   for (const row of ROWS.value) {
     if (!row.best || columns.value.length < 2) continue
     const candidates = columns.value
       .map((c) => ({ code: c.stock.stockCode, v: c.m[row.key] }))
       .filter((c) => c.v != null && (!row.ok || row.ok(c.v)))
-    if (!candidates.length) continue
-    candidates.sort((a, b) => (row.best === 'low' ? a.v - b.v : b.v - a.v))
-    out[row.key] = candidates[0].code
+    out[row.key] = Object.fromEntries(
+      candidates.map((c) => {
+        const ahead = candidates.filter((o) => (row.best === 'low' ? o.v < c.v : o.v > c.v)).length
+        return [c.code, ahead + 1]
+      }),
+    )
   }
   return out
 })
+
+const rankFor = (key, code) => rankOf.value[key]?.[code]
+
+/** 마우스를 올렸을 때: 2개 비교는 앞선 쪽만 "비교 우위", 3개부터는 순위 */
+const tipFor = (key, code) => {
+  const rank = rankFor(key, code)
+  if (!rank) return null
+  if (columns.value.length >= 3) return `${rank}위`
+  return rank === 1 ? '비교 우위' : null
+}
 
 /* ---- 종목 추가 검색 ---- */
 const keyword = ref('')
@@ -275,7 +288,7 @@ const goDetail = (s) => router.push({ path: `/dart/${s.corpCode}`, query: { stoc
     <div class="cmp-inner">
       <header class="cmp-hero">
         <h1>종목 비교</h1>
-        <p>마음에 둔 종목을 최대 {{ MAX_COMPARE }}개까지 나란히 놓고 봅니다.</p>
+        <p>최대 {{ MAX_COMPARE }}개 종목을 한눈에 비교해 보세요.</p>
       </header>
 
       <div class="cmp-picker">
@@ -312,7 +325,7 @@ const goDetail = (s) => router.push({ path: `/dart/${s.corpCode}`, query: { stoc
         <div class="cmp-card">
           <div class="cmp-card__head">
             <h2>항목 비교</h2>
-            <span>가격·수급 기준일 {{ baseDate || '—' }} · ↑ 높을수록, ↓ 낮을수록 유리</span>
+            <span>{{ baseDate || '—' }} 기준</span>
           </div>
           <div class="cmp-table-wrap">
             <table class="cmp-table">
@@ -338,12 +351,17 @@ const goDetail = (s) => router.push({ path: `/dart/${s.corpCode}`, query: { stoc
                   <td
                     v-for="c in columns"
                     :key="c.stock.stockCode"
-                    :class="{ 'cmp-best': bestOf[row.key] === c.stock.stockCode }"
+                    :class="{ 'cmp-best': rankFor(row.key, c.stock.stockCode) === 1 }"
                   >
-                    <span class="cmp-value">
+                    <span
+                      class="cmp-value"
+                      :data-tip="tipFor(row.key, c.stock.stockCode)"
+                    >
                       {{ row.key === 'netGrowth' && c.m.netGrowthText ? c.m.netGrowthText : row.format(c.m[row.key]) }}
                     </span>
-                    <span v-if="bestOf[row.key] === c.stock.stockCode" class="cmp-sr">(가장 유리)</span>
+                    <span v-if="tipFor(row.key, c.stock.stockCode)" class="cmp-sr">
+                      ({{ tipFor(row.key, c.stock.stockCode) }})
+                    </span>
                   </td>
                 </tr>
               </tbody>
@@ -353,7 +371,7 @@ const goDetail = (s) => router.push({ path: `/dart/${s.corpCode}`, query: { stoc
 
         <div class="cmp-card">
           <div class="cmp-card__head">
-            <h2>주가 흐름 <small>시작일 = 100</small></h2>
+            <h2>주가 흐름</h2>
             <div class="seg" role="tablist" aria-label="기간">
               <button
                 v-for="p in PERIODS"
@@ -584,8 +602,38 @@ const goDetail = (s) => router.push({ path: `/dart/${s.corpCode}`, query: { stoc
 
 /* 가장 유리한 값은 가는 금색 밑줄로만 표시 */
 .cmp-best .cmp-value {
+  display: inline-block;
   padding-bottom: 3px;
   border-bottom: 2px solid #d4af6a;
+}
+
+.cmp-value[data-tip] {
+  position: relative;
+  display: inline-block;
+  cursor: help;
+}
+
+/* 값에 마우스를 올리면 설명 */
+.cmp-value[data-tip]::after {
+  content: attr(data-tip);
+  position: absolute;
+  right: 0;
+  bottom: calc(100% + 6px);
+  z-index: 10;
+  padding: 0.35rem 0.6rem;
+  border: 1px solid #3f3f46;
+  border-radius: 6px;
+  background: #2a2a30;
+  font-size: 0.75rem;
+  font-weight: 500;
+  color: #f4f4f5;
+  white-space: nowrap;
+  pointer-events: none;
+  visibility: hidden;
+}
+
+.cmp-value[data-tip]:hover::after {
+  visibility: visible;
 }
 
 .cmp-sr {

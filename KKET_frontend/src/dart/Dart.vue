@@ -474,7 +474,9 @@ watch(
                   </small>
                 </td>
                 <template v-if="!hasCondition">
-                  <td class="sd-td sd-td--value">{{ formatWon(item.close) }}</td>
+                  <td class="sd-td sd-td--value">
+                    <span :class="signClass(item.changeRate)">{{ formatWon(item.close) }}</span>
+                  </td>
                   <td class="sd-td sd-td--value">
                     <span :class="signClass(item.changeRate)">{{ formatChange(item.changeRate) }}</span>
                   </td>
@@ -1006,7 +1008,7 @@ watch(
   background: none;
   font: inherit;
   font-weight: 600;
-  color: #60a5fa;
+  color: #f4f4f5;
   cursor: pointer;
   text-align: center;
   display: inline-block;
@@ -1015,7 +1017,7 @@ watch(
 
 .sd-name-link:hover {
   text-decoration: underline;
-  color: #93c5fd;
+  color: #fff;
 }
 
 .sd-pagination {

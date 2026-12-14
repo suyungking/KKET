@@ -132,9 +132,6 @@ const applySort = (key) => {
   })
 }
 
-/** 지금 정렬에 쓰인 열 */
-const sortedColumn = computed(() => listSort.value || 'marketCap')
-
 const baseDate = computed(() => stocks.value[0]?.baseDate ?? '')
 
 const formatAmount = (v) => {
@@ -249,7 +246,7 @@ watch(
       <div class="sd-table-card">
         <div v-if="pages.totalCount > 0" class="sd-table-toolbar">
           <span class="sd-basis">
-            기준일 {{ baseDate || '—' }} · 순매수 금액은 추정치
+            기준일 {{ baseDate || '—' }}
           </span>
           <span class="sd-stat">
             총 <strong>{{ pages.totalCount.toLocaleString('ko-KR') }}</strong>건
@@ -269,7 +266,6 @@ watch(
                   v-for="c in COLUMNS"
                   :key="c.key"
                   class="sd-th sd-th--value"
-                  :class="{ 'sd-th--sorted': sortedColumn === c.key }"
                 >
                   {{ c.label }}
                 </th>
@@ -287,7 +283,9 @@ watch(
                   </button>
                   <small class="sd-sub-info">{{ paddedStockCode(item.stockCode) }}</small>
                 </td>
-                <td class="sd-td sd-td--value">{{ formatWon(item.close) }}</td>
+                <td class="sd-td sd-td--value">
+                  <span :class="signClass(item.changeRate)">{{ formatWon(item.close) }}</span>
+                </td>
                 <td class="sd-td sd-td--value">
                   <span :class="signClass(item.changeRate)">{{ formatChange(item.changeRate) }}</span>
                 </td>
@@ -453,7 +451,7 @@ watch(
   display: flex;
   flex-wrap: wrap;
   align-items: center;
-  justify-content: flex-end;
+  justify-content: space-between;
   gap: 0.75rem 1rem;
   padding: 0.85rem 1.25rem;
   background: #232328;
@@ -582,7 +580,7 @@ watch(
   background: none;
   font: inherit;
   font-weight: 600;
-  color: #60a5fa;
+  color: #f4f4f5;
   cursor: pointer;
   text-align: center;
   display: inline-block;
@@ -591,7 +589,7 @@ watch(
 
 .sd-name-link:hover {
   text-decoration: underline;
-  color: #93c5fd;
+  color: #fff;
 }
 
 .sd-pagination {
@@ -726,14 +724,5 @@ watch(
 .sd-basis {
   font-size: 0.75rem;
   color: #9a9aa3;
-}
-
-.sd-th.sd-th--value {
-  color: #9a9aa3;
-}
-
-.sd-th.sd-th--sorted {
-  color: #fff;
-  font-weight: 700;
 }
 </style>

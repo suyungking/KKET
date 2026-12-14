@@ -1,9 +1,9 @@
 import { ref, watch } from 'vue'
 
 /** 비교에 담은 종목. 새로고침해도 유지되도록 이 탭의 저장소에 보관 */
-export const MAX_COMPARE = 4
+export const MAX_COMPARE = 5
 /** 종목을 따라다니는 색 (어두운 배경에서 색각 검증을 통과한 순서) */
-export const COMPARE_COLORS = ['#3987e5', '#d95926', '#199e70', '#9085e9']
+export const COMPARE_COLORS = ['#3987e5', '#d95926', '#199e70', '#9085e9', '#d55181']
 
 const KEY = 'kket.compare'
 
