@@ -40,6 +40,8 @@ const formatMoney = (v) => {
 const signClass = (v) => (Number(v) > 0 ? 'home-up' : Number(v) < 0 ? 'home-down' : '')
 const withSign = (v) => (v == null ? '—' : `${Number(v) > 0 ? '+' : ''}${Number(v).toLocaleString('ko-KR')}`)
 
+const formatRate = (v) => (v == null ? '—' : `${Number(v) > 0 ? '+' : ''}${Number(v).toFixed(2)}%`)
+
 const fetchPensionTop5 = async () => {
   top5Loading.value = true
   top5Error.value = ''
@@ -61,23 +63,37 @@ const formatPensionDate = computed(() => {
   return d ? String(d) : '—'
 })
 
-const paddedStockCode = (code) => {
-  if (code == null) return ''
-  const t = String(code).trim()
-  if (/^\d+$/.test(t) && t.length > 0 && t.length < 6) return t.padStart(6, '0')
-  return t
+const NEWS_TABS = [
+  { key: 'market', label: '증권' },
+  { key: 'industry', label: '산업' },
+  { key: 'economy', label: '경제' },
+]
+const newsSection = ref('market')
+const newsList = ref([])
+const newsLoading = ref(false)
+const newsError = ref('')
+
+const fetchNews = async (section) => {
+  newsSection.value = section
+  newsLoading.value = true
+  newsError.value = ''
+  newsList.value = []
+  try {
+    const { data } = await axios.get('/api/news', { params: { section } })
+    // 그사이 다른 탭을 눌렀으면 버림
+    if (newsSection.value === section) newsList.value = data || []
+  } catch {
+    if (newsSection.value === section) newsError.value = '뉴스를 불러오지 못했습니다.'
+  } finally {
+    if (newsSection.value === section) newsLoading.value = false
+  }
 }
 
-const formatMarketBadge = (m) => {
-  if (m == null || String(m).trim() === '') return '—'
-  const u = String(m).trim().toUpperCase()
-  if (u === 'KOSPI') return '코스피'
-  if (u === 'KOSDAQ') return '코스닥'
-  if (u === 'KONEX') return '코넥스'
-  return String(m).trim()
-}
+/** '2026-12-15T10:38:47+09:00' → '12.15 10:38' */
+const formatNewsTime = (iso) => (iso ? `${iso.slice(5, 7)}.${iso.slice(8, 10)} ${iso.slice(11, 16)}` : '')
 
 onMounted(() => {
+  fetchNews(newsSection.value)
   fetchValueTop()
   fetchPensionTop5()
 })
@@ -90,10 +106,33 @@ onMounted(() => {
       <div class="home-content-inner">
         <section aria-labelledby="home-news-title">
           <article class="home-card">
-            <div class="home-card__head">
-              <h2 id="home-news-title" class="home-card__title">뉴스</h2>
+            <div class="home-card__head home-card__head--row">
+              <div>
+                <h2 id="home-news-title" class="home-card__title">뉴스</h2>
+                <p class="home-card__meta">연합뉴스</p>
+              </div>
+              <div class="home-news-tabs" role="group" aria-label="뉴스 분류">
+                <button
+                  v-for="tab in NEWS_TABS"
+                  :key="tab.key"
+                  type="button"
+                  class="home-news-tab"
+                  :class="{ 'home-news-tab--active': newsSection === tab.key }"
+                  :aria-pressed="newsSection === tab.key"
+                  @click="fetchNews(tab.key)"
+                >
+                  {{ tab.label }}
+                </button>
+              </div>
             </div>
-            <div class="home-news-empty">뉴스 연동 예정</div>
+            <p v-if="newsError" class="home-news-state home-card__warn">{{ newsError }}</p>
+            <p v-else-if="newsLoading" class="home-news-state home-card__muted">불러오는 중…</p>
+            <ul v-else class="home-news-list">
+              <li v-for="item in newsList" :key="item.link" class="home-news-item">
+                <a class="home-news-link" :href="item.link" target="_blank" rel="noopener noreferrer">{{ item.title }}</a>
+                <time class="home-news-time" :datetime="item.publishedAt">{{ formatNewsTime(item.publishedAt) }}</time>
+              </li>
+            </ul>
           </article>
         </section>
 
@@ -152,18 +191,15 @@ onMounted(() => {
               <thead>
                 <tr>
                   <th scope="col" class="home-top5-th home-top5-th--rank">순위</th>
-                  <th scope="col" class="home-top5-th">종목코드</th>
                   <th scope="col" class="home-top5-th">종목명</th>
-                  <th scope="col" class="home-top5-th">시장</th>
+                  <th scope="col" class="home-top5-th home-top5-th--num">종가</th>
+                  <th scope="col" class="home-top5-th home-top5-th--num">등락률</th>
                   <th scope="col" class="home-top5-th home-top5-th--num">순매수량</th>
                 </tr>
               </thead>
               <tbody>
                 <tr v-for="(row, idx) in pensionTopList" :key="row.stockCode">
                   <td class="home-top5-td home-top5-td--rank">{{ idx + 1 }}</td>
-                  <td class="home-top5-td">
-                    <span class="home-top5-code">{{ paddedStockCode(row.stockCode) }}</span>
-                  </td>
                   <td class="home-top5-td home-top5-td--name">
                     <RouterLink
                       class="home-top5-link"
@@ -172,8 +208,11 @@ onMounted(() => {
                       {{ row.stockName }}
                     </RouterLink>
                   </td>
-                  <td class="home-top5-td">
-                    <span class="home-top5-market">{{ formatMarketBadge(row.market) }}</span>
+                  <td class="home-top5-td home-top5-td--num" :class="signClass(row.changeRate)">
+                    {{ row.closePrice == null ? '—' : `${formatNum(row.closePrice)}원` }}
+                  </td>
+                  <td class="home-top5-td home-top5-td--num" :class="signClass(row.changeRate)">
+                    {{ formatRate(row.changeRate) }}
                   </td>
                   <td class="home-top5-td home-top5-td--num" :class="signClass(row.netBuyQty)">{{ Number(row.netBuyQty || 0).toLocaleString('ko-KR') }}</td>
                 </tr>
@@ -211,13 +250,85 @@ onMounted(() => {
   gap: 1.25rem;
 }
 
-.home-news-empty {
+.home-news-tabs {
   display: flex;
-  align-items: center;
-  justify-content: center;
-  min-height: 96px;
+  gap: 0.25rem;
+}
+
+.home-news-tab {
+  padding: 0.3rem 0.8rem;
+  font-size: 0.75rem;
+  font-weight: 600;
+  color: #9a9aa3;
+  background: transparent;
+  border: 1px solid transparent;
+  border-radius: 999px;
+  cursor: pointer;
+}
+
+.home-news-tab:hover {
+  color: #f4f4f5;
+}
+
+.home-news-tab--active {
+  color: #18181b;
+  background: #f4f4f5;
+}
+
+.home-news-tab--active:hover {
+  color: #18181b;
+}
+
+/* 탭을 바꿀 때 높이가 튀지 않도록 */
+.home-news-state {
+  min-height: 11rem;
+}
+
+.home-news-list {
+  display: grid;
+  grid-template-columns: 1fr;
+  column-gap: 2rem;
+  min-height: 11rem;
+  margin: 0;
+  padding: 0;
+  list-style: none;
+}
+
+@media (min-width: 900px) {
+  .home-news-list {
+    grid-template-columns: 1fr 1fr;
+  }
+}
+
+.home-news-item {
+  display: flex;
+  align-items: baseline;
+  justify-content: space-between;
+  gap: 0.75rem;
+  min-width: 0;
+  padding: 0.55rem 0;
+  border-bottom: 1px solid #27272c;
   font-size: 0.8125rem;
+}
+
+.home-news-link {
+  overflow: hidden;
+  white-space: nowrap;
+  text-overflow: ellipsis;
+  color: #d4d4d8;
+  text-decoration: none;
+}
+
+.home-news-link:hover {
+  color: #f4f4f5;
+  text-decoration: underline;
+}
+
+.home-news-time {
+  flex-shrink: 0;
+  font-size: 0.6875rem;
   color: #7c7c86;
+  font-variant-numeric: tabular-nums;
 }
 
 .home-table-scroll {
@@ -349,25 +460,6 @@ onMounted(() => {
   font-variant-numeric: tabular-nums;
   font-weight: 600;
   color: #f4f4f5;
-}
-
-.home-top5-code {
-  display: inline-block;
-  padding: 0.15rem 0.45rem;
-  border-radius: 6px;
-  background: #2a2a30;
-  font-family: ui-monospace, monospace;
-  font-size: 0.75rem;
-  color: #b4b4bc;
-}
-
-.home-top5-market {
-  display: inline-block;
-  padding: 0.15rem 0.45rem;
-  border-radius: 6px;
-  background: #25254a;
-  font-size: 0.75rem;
-  color: #a5b4fc;
 }
 
 .home-top5-link {

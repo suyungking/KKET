@@ -128,9 +128,18 @@
             td.stock_code AS stockCode,
             s.stock_name AS stockName,
             s.market AS market,
-            td.net_buy_qty AS netBuyQty
+            td.net_buy_qty AS netBuyQty,
+            p.close_price AS closePrice,
+            COALESCE(p.change_rate, (
+                SELECT (p.close_price - q.close_price) * 100 / q.close_price
+                FROM TB_TRADE_PRICE q
+                WHERE q.stock_code = td.stock_code AND q.trade_date &lt; td.trade_date
+                ORDER BY q.trade_date DESC
+                LIMIT 1
+            )) AS changeRate
         FROM TB_TRADE_DAILY td
         INNER JOIN TB_STOCK s ON s.stock_code = td.stock_code
+        LEFT JOIN TB_TRADE_PRICE p ON p.stock_code = td.stock_code AND p.trade_date = td.trade_date
         WHERE td.trade_date = #{tradeDate}
           AND td.investor_type = '연기금등'
           AND td.net_buy_qty &gt; 0

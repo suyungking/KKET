@@ -1,4 +1,5 @@
 <script setup>
+import { formatEok } from './formatEok.js'
 import { Chart, registerables } from 'chart.js'
 import { computed, nextTick, onBeforeUnmount, onMounted, ref, watch } from 'vue'
 
@@ -80,6 +81,7 @@ const commonOptions = (xRotation = 0) => ({
   },
 })
 
+const isMoney = (unit) => unit === '억원'
 const toEok = (v) => (v == null || !Number.isFinite(v) ? null : v / 1e8)
 
 /** 항목 하나짜리 막대그래프. 세로축은 0 부터 (음수는 아래로) */
@@ -101,15 +103,24 @@ function buildBar(el, labels, data, title, unit, color, xRotation) {
         tooltip: {
           ...base.plugins.tooltip,
           callbacks: {
-            label: (c) =>
-              c.parsed.y == null ? '—' : `${c.parsed.y.toLocaleString('ko-KR', { maximumFractionDigits: 2 })} ${unit}`,
+            label: (c) => {
+              if (c.parsed.y == null) return '—'
+              if (isMoney(unit)) return `${formatEok(c.parsed.y)}원`
+              return `${c.parsed.y.toLocaleString('ko-KR', { maximumFractionDigits: 2 })} ${unit}`
+            },
           },
         },
-        title: { display: true, text: `${title} (${unit})`, color: '#f4f4f5', font: { size: 13, weight: '600' } },
+        title: { display: true, text: isMoney(unit) ? title : `${title} (${unit})`, color: '#f4f4f5', font: { size: 13, weight: '600' } },
       },
       scales: {
         x: { ...base.scales.x, grid: { display: false } },
-        y: { ...base.scales.y, beginAtZero: true },
+        y: {
+          ...base.scales.y,
+          beginAtZero: true,
+          ticks: isMoney(unit)
+            ? { ...base.scales.y.ticks, callback: (v) => (v === 0 ? '0' : formatEok(v)) }
+            : base.scales.y.ticks,
+        },
       },
     },
   })

@@ -34,6 +34,11 @@ const isHere = (to) => (to === '/' ? route.path === '/' : route.path === to || r
     <div class="app-main">
       <RouterView />
     </div>
+    <footer class="app-footer">
+      <p class="app-footer__line">데이터: 금융감독원 DART · 한국투자증권 · 연합뉴스</p>
+      <p class="app-footer__line">투자 참고용이며, 매수·매도를 권유하지 않습니다.</p>
+      <p class="app-footer__copy">© 2026 KKET</p>
+    </footer>
   </div>
 </template>
 
@@ -110,5 +115,25 @@ const isHere = (to) => (to === '/' ? route.path === '/' : route.path === to || r
 
 .app-main {
   min-width: 0;
+}
+
+.app-footer {
+  padding: 2rem 1.5rem 2.25rem;
+  text-align: center;
+  background: #17171a;
+  border-top: 1px solid #2e2e34;
+}
+
+.app-footer__line {
+  margin: 0;
+  font-size: 0.75rem;
+  line-height: 1.7;
+  color: #8b8b94;
+}
+
+.app-footer__copy {
+  margin: 0.75rem 0 0;
+  font-size: 0.6875rem;
+  color: #6b6b74;
 }
 </style>

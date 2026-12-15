@@ -9,12 +9,15 @@ import {
   pickHeadlineRow,
   pickFsRows,
 } from './financialMetrics.js'
+import { formatEok } from './formatEok.js'
 import { MAX_COMPARE, compareList, isCompared, toggleCompare } from '../compare/compareStore.js'
 
 const route = useRoute()
 const router = useRouter()
 const corpCode = computed(() => route.params.corpCode)
 const details = ref([])
+/** 재무 데이터를 받아오는 중 (받기 전에 '데이터 없음'을 보이지 않도록) */
+const loading = ref(true)
 /** 백엔드 DartDetailPageDTO.headline (없으면 클라이언트 산출) */
 const headlineKpi = ref(null)
 const error = ref('')
@@ -53,7 +56,7 @@ const headerMarketLabel = computed(() => {
   return String(m).trim()
 })
 
-/** 표 셀: 원 → 억원(정수 반올림), 천 단위 콤마 · 음수 빨간색 */
+/** 표 셀: 원 → '333.6조' / '6,567억' · 음수 빨간색 */
 const eokDisplay = (value) => {
   if (value === null || value === undefined || value === '') return { text: '-', negative: false }
   const n = Number(value)
@@ -61,7 +64,7 @@ const eokDisplay = (value) => {
   const rounded = Math.round(n / 100_000_000)
   if (rounded === 0) return { text: '0', negative: false }
   const negative = rounded < 0
-  const absStr = Math.abs(rounded).toLocaleString('ko-KR')
+  const absStr = formatEok(Math.abs(rounded))
   return { text: negative ? `−${absStr}` : absStr, negative }
 }
 
@@ -656,6 +659,7 @@ const isNegativeNumber = (v) =>
 
 const fetchDetail = async () => {
   try {
+    loading.value = true
     error.value = ''
     headlineKpi.value = null
     const res = await axios.get('/api/dart/detail', {
@@ -668,12 +672,15 @@ const fetchDetail = async () => {
       details.value = body?.rows ?? []
       headlineKpi.value = body?.headline ?? null
     }
+    loading.value = false
     await loadDailyCloses()
   } catch (err) {
     error.value = err.message || '조회 실패'
     details.value = []
     headlineKpi.value = null
     dailyCloseSeries.value = []
+  } finally {
+    loading.value = false
   }
 }
 
@@ -887,7 +894,6 @@ watch(corpCode, fetchDetail, { immediate: true })
       <section v-if="!error" class="card card--table">
         <div class="table-card-head">
           <h2 class="section-title section-title--sm">요약 재무정보</h2>
-          <span class="table-card-head__unit">(단위 : 억원)</span>
         </div>
         <div class="table-scroll">
           <table class="fin-table">
@@ -994,7 +1000,10 @@ watch(corpCode, fetchDetail, { immediate: true })
                   </tr>
                 </template>
               </template>
-              <tr v-if="details.length === 0">
+              <tr v-if="loading && details.length === 0">
+                <td colspan="7" class="fin-table__td fin-table__td--empty">불러오는 중…</td>
+              </tr>
+              <tr v-else-if="details.length === 0">
                 <td colspan="7" class="fin-table__td fin-table__td--empty">데이터가 없습니다.</td>
               </tr>
               <tr v-else-if="tableViewMode === 'annual' && tableDisplayRows.length === 0">
